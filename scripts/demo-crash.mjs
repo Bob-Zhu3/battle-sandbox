@@ -10,10 +10,22 @@ import { setTimeout as delay } from "node:timers/promises";
 import { chromium } from "playwright";
 
 const headless = process.argv.includes("--headless");
+// The control's servers keep no receipts, so the retry after the save must buy a second squad.
+const control = process.argv.includes("--control");
 const channel = existsSync(chromium.executablePath()) ? undefined : "chrome";
 const ids = [1, 2, 3, 4, 5];
 const paid = {ids, gold: 60, receipts: [[1, ids]]};
 const empty = {ids: [], gold: 120, receipts: []};
+const bought = {ids, gold: 60, receipts: []};
+const boughtTwice = {ids: [...ids, 6, 7, 8, 9, 10], gold: 0, receipts: []};
+// Disk at restart, disk after the retry, and the IDs in the retry's reply.
+const expected = control ? {
+  before: {restart: empty, retry: bought, unitIds: ids},
+  after: {restart: bought, retry: boughtTwice, unitIds: [6, 7, 8, 9, 10]},
+} : {
+  before: {restart: empty, retry: paid, unitIds: ids},
+  after: {restart: paid, retry: paid, unitIds: ids},
+};
 const folder = await mkdtemp(join(tmpdir(), "battle-crash-"));
 const browsers = [];
 const servers = new Set();
@@ -33,7 +45,7 @@ function message(child, type) {
   });
 }
 async function start(file, port, match, fault) {
-  const child = fork(new URL("./crash-server.mjs", import.meta.url), [file, String(port), match, fault],
+  const child = fork(new URL("./crash-server.mjs", import.meta.url), [file, String(port), match, fault, control ? "forget" : "keep"],
     {windowsHide: true, stdio: ["ignore", "inherit", "inherit", "ipc"]});
   servers.add(child);
   const ready = await message(child, "listening");
@@ -93,6 +105,7 @@ async function caption(peers, stage, detail) {
 async function demo(fault) {
   const file = join(folder, fault + ".sqlite");
   const match = randomBytes(10).toString("hex");
+  const want = expected[fault];
   const original = await start(file, 0, match, fault);
   assert.equal(original.value, null);
   const url = "http://127.0.0.1:" + original.port + "/room/?match=" + match + "&ids=1";
@@ -114,7 +127,7 @@ async function demo(fault) {
     peers.push(red);
     peers.push(await player(browsers[1], "blue", url));
     const title = fault === "before" ? "Case 1 · Kill before the save" : "Case 2 · Kill after the save, before the reply";
-    await caption(peers, title, "Red draws five Warriors at 12 gold each.");
+    await caption(peers, title, control ? "Control · this server keeps no receipts" : "Red draws five Warriors at 12 gold each.");
     if (!headless) await delay(700);
     await red.page.bringToFront();
     await red.page.getByRole("button", {name:"Warrior", exact:true}).click();
@@ -147,7 +160,7 @@ async function demo(fault) {
     console.log("   Killed server PID " + stopped.pid + " before Red received a reply.");
     const restarted = await start(file, original.port, match, "off");
     assert.notEqual(restarted.pid, stopped.pid);
-    assert.deepEqual(restarted.value, fault === "before" ? empty : paid);
+    assert.deepEqual(restarted.value, want.restart);
     const disk = restarted.value;
     console.log("   Restarted PID " + restarted.pid + " from disk: Warriors [" + disk.ids + "], " + disk.gold + " gold, " + disk.receipts.length + " receipt(s).");
     await caption(peers, title, "Recovered from disk · " + disk.ids.length + " Warriors · " + disk.gold + " red gold · " + disk.receipts.length + " saved receipts");
@@ -159,27 +172,33 @@ async function demo(fault) {
     assert.ok(ack, "The buyer receives a purchase receipt after retry");
     const state = message(restarted.child, "state");
     restarted.child.send("inspect");
-    assert.deepEqual((await state).value, paid, "Durable balance, army and receipt after retry");
-    assert.deepEqual(ack, {type:"placement-ack", round:attempts[0].round, commandId:attempts[0].commandId, unitIds:ids});
+    assert.deepEqual((await state).value, want.retry, "Durable balance, army and receipt after retry");
+    assert.deepEqual(ack, {type:"placement-ack", round:attempts[0].round, commandId:attempts[0].commandId, unitIds:want.unitIds});
+    const {ids: army, gold} = want.retry;
     for (const [index, {page}] of peers.entries()) {
-      await page.waitForFunction(gold => document.querySelector("#red-count").textContent === "5" &&
-        document.querySelector("#gold-balance").textContent === gold &&
-        window.paintedIds?.slice().sort((a,b) => a-b).join(",") === "1,2,3,4,5", index ? "120" : "60");
+      await page.waitForFunction(([count, balance, painted]) => document.querySelector("#red-count").textContent === count &&
+        document.querySelector("#gold-balance").textContent === balance &&
+        window.paintedIds?.slice().sort((a,b) => a-b).join(",") === painted, [String(army.length), index ? "120" : String(gold), army.join(",")]);
     }
-    const recorded = () => peers.every(peer => peer.events.some(e => e.type === "snapshot" && e.world.units.length === 5));
+    const recorded = () => peers.every(peer => peer.events.some(e => e.type === "snapshot" && e.world.units.length === army.length));
     const until = Date.now() + 8000;
     while (!recorded() && Date.now() < until) await delay(40);
     assert.ok(attempts.length >= 2, "The actual browser resent the purchase");
     for (const attempt of attempts.slice(1)) assert.deepEqual(attempt, attempts[0]);
     for (const {events} of peers) {
-      const snap = events.findLast(event => event.type === "snapshot" && event.world.units.length === 5);
+      const snap = events.findLast(event => event.type === "snapshot" && event.world.units.length === army.length);
       assert.ok(snap);
-      assert.deepEqual(snap.world.units.map(u => [u.id, u.team, u.kind]), ids.map(id => [id,"red","warrior"]));
-      assert.equal(snap.gold.red, 60);
+      assert.deepEqual(snap.world.units.map(u => [u.id, u.team, u.kind]), army.map(id => [id,"red","warrior"]));
+      assert.equal(snap.gold.red, gold);
     }
-    console.log("   PASS  Red automatically retried round " + ack.round + ", command " + ack.commandId +
-      ". Both browsers drew Warriors 1–5. Red has 60 gold. One purchase receipt on disk.");
-    await caption(peers, title, "Retry verified · Warrior IDs " + ack.unitIds.join(", ") + " · " + paid.gold + " red gold");
+    if (want.retry === boughtTwice) {
+      console.log("   CONTROL  The identical retry bought a second squad: Warriors " + army[0] + "–" + army.at(-1) + ", " + gold + " red gold.");
+      await caption(peers, title, "Double charge · Warriors " + army[0] + "–" + army.at(-1) + " · " + gold + " red gold");
+    } else {
+      console.log("   PASS  Red automatically retried round " + ack.round + ", command " + ack.commandId +
+        ". Both browsers drew Warriors 1–5. Red has 60 gold. " + (want.retry.receipts.length ? "One purchase receipt on disk." : "No receipt on disk."));
+      await caption(peers, title, "Retry verified · Warrior IDs " + ack.unitIds.join(", ") + " · " + gold + " red gold");
+    }
     if (!headless) await delay(2500);
   } finally {
     retry.resolve();
@@ -193,9 +212,10 @@ try {
   for (const [index, width] of [960, 610].entries()) browsers.push(await chromium.launch({channel, headless,
     args: ["--force-device-scale-factor=1", "--disable-backgrounding-occluded-windows",
       "--window-position=" + (index ? 955 : 0) + ",35", "--window-size=" + (width + 16) + ",690"]}));
+  if (control) console.log("\nControl run: this server keeps no purchase receipts, so the crash after the save should charge Red twice.");
   await demo("before");
   await demo("after");
-  console.log("\nBoth crash boundaries passed.");
+  console.log("\n" + (control ? "The control reproduced the double charge." : "Both crash boundaries passed."));
 } finally {
   for (const child of [...servers]) await kill(child);
   await Promise.all(browsers.map(browser => browser.close()));

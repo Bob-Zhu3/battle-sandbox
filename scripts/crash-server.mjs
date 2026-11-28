@@ -1,15 +1,19 @@
 import { createServer } from "node:http";
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
+import { gunzipSync } from "node:zlib";
 import { matchDatabase } from "../server/match-database.ts";
 import worker from "../dist/server/index.js";
 import { sqliteBinding } from "./sqlite-binding.mjs";
 
-// Only the local demo forks this process. The published server has no crash switch.
-const [filename, port, match, fault] = process.argv.slice(2);
-if (!process.send || !["before", "after", "off"].includes(fault)) throw Error("Run npm run demo:crash.");
+// Only the local demo forks this process. The published server has no crash switch or receipt switch.
+const [filename, port, match, fault, receipts = "keep"] = process.argv.slice(2);
+if (!process.send || !["before", "after", "off"].includes(fault) || !["keep", "forget"].includes(receipts)) {
+  throw Error("Run npm run demo:crash.");
+}
 const sqlite = new DatabaseSync(filename);
-sqlite.exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;");
+// macOS fsync() does not flush the drive's write cache, so SQLite needs F_FULLFSYNC. Other systems ignore the pragma.
+sqlite.exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA fullfsync=ON;");
 if (!sqlite.prepare("SELECT 1 FROM sqlite_master WHERE name = 'online_rooms'").get()) {
   sqlite.exec(readFileSync(new URL("../drizzle/0000_online_rooms.sql", import.meta.url), "utf8"));
 }
@@ -27,6 +31,38 @@ async function stopAtWrite(sql, write) {
   process.send({type: "boundary", fault, pid: process.pid});
   // Withhold the HTTP response. The parent now kills this process without running cleanup.
   await new Promise(() => {});
+}
+// The control emulates a server without a receipt lookup: receipts never reach the match or the disk.
+function forgetReceipts(binding) {
+  return {
+    prepare(sql) {
+      const statement = binding.prepare(sql);
+      const read = sql.startsWith("SELECT version,data FROM online_rooms");
+      // Position of the match JSON among the bound values.
+      const slot = sql.startsWith("UPDATE online_rooms SET version=version+1,data=?") ? 0 :
+        sql.startsWith("INSERT OR IGNORE INTO online_rooms (id,version,data,expires)") ? 1 : -1;
+      if (!read && slot < 0 && sql.includes("data")) throw Error("The receipt control does not know this query: " + sql);
+      return {
+        bind(...values) {
+          if (slot >= 0) values[slot] = withoutReceipts(values[slot]);
+          const bound = statement.bind(...values);
+          return {
+            async first() {
+              const row = await bound.first();
+              return read && row ? {...row, data: withoutReceipts(row.data)} : row;
+            },
+            run: () => bound.run(),
+          };
+        },
+      };
+    },
+  };
+}
+// Rows over 16 KiB are gzip bytes. A JSON string is valid either way.
+function withoutReceipts(data) {
+  const saved = JSON.parse(typeof data === "string" ? data : gunzipSync(new Uint8Array(data)).toString());
+  for (const player of saved.room.players) player.receipts = [];
+  return JSON.stringify(saved);
 }
 async function evidence() {
   const saved = await matchDatabase(db).read("duel/" + match);
@@ -53,6 +89,7 @@ const server = createServer(async (incoming, outgoing) => {
         binding = sqliteBinding(sqlite, stopAtWrite);
       }
     }
+    if (receipts === "forget") binding = forgetReceipts(binding);
     const request = new Request(url, {method: incoming.method, headers: incoming.headers, body});
     const reply = await worker.fetch(request, {DB: binding}, {waitUntil() {}});
     outgoing.writeHead(reply.status, Object.fromEntries(reply.headers));

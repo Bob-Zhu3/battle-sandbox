@@ -51,6 +51,7 @@ Expected values are worked out by hand rather than read back from the code under
 | `npm test` | Fixed-tick combat, troop interactions, towers, spells, returning to a full-roster fight, brush spacing, spending and two real WebSocket clients |
 | `npm run typecheck` | Strict TypeScript across the game and the server |
 | `npm run demo:crash` | Kill and restart the server at both sides of a purchase save and verify both windows and the recovered database |
+| `npm run demo:crash -- --control` | Repeat both crashes against a server that keeps no receipts. The crash after the save then buys a second squad: Warriors 1–10 and 0 gold. The run fails if that double charge does not appear |
 | `npm run demo:retry` | Drop confirmation of a five-Warrior stroke, disconnect and return with the original five IDs and one charge |
 | `npm run demo:commands` | Lose Red's Undo confirmation after the server applied it, then lose Red's Ready before the server sees it. The real client reconnects and resends both: one squad is removed, one countdown starts, and both windows agree |
 | `npm run demo:reconnect` | Disconnect Blue after the first hit, catch up to the live fight and verify both browsers agree through the fall of a base |
@@ -74,16 +75,18 @@ Run `npm run demo:crash` from this directory. It opens Red and Blue in two brows
 
 The match server saves the troops, balance, and receipt in one version-checked SQLite write. The receipt is scoped to the player, round, and command ID. A retry can therefore finish an interrupted purchase or return the IDs assigned by the first attempt. The check inspects the new process's database, observes the buyer retransmit the identical command, and reads the ID labels actually painted in both windows. It runs the hosted server's HTTP handler against a local SQLite file. Use `npm run demo:crash -- --headless` for an unattended check.
 
-As a control, we temporarily disabled the receipt lookup in a separate checkout. The crash before the save still passed. After the save, the demo caught ten Warriors and zero gold on disk. Restoring the lookup returns five Warriors and 60 gold in both cases.
+To see what the receipt prevents, run `npm run demo:crash -- --control`. Both servers in that run keep no receipts: the crash harness strips them from every read and write of the match row, so the shipped handler is unchanged. The crash before the save still ends with Warriors 1–5 and 60 gold, because nothing had been bought yet. After the save, the identical retry buys a second squad: Warriors 1–10 and 0 gold, in both windows and on disk. The control fails if that double charge does not appear.
+
+The crash database runs SQLite in WAL mode with `synchronous=FULL` and `fullfsync=ON`. On macOS, `fsync` alone does not flush the drive's write cache. A killed process cannot show either setting at work, because its writes are already in the operating system's cache. The demo tests the two commit boundaries and the retry, not a power loss.
 
 ## Design decisions
 
 ### 1. Save each purchase's receipt in the same write as the world
 
 - **Choice.** Each purchase carries its round and a command ID. The server stores its reply, the receipt, together with the troops and gold the purchase changed, in one version-checked write. A repeated command gets the stored reply instead of buying again. Ready, Undo and Clear use the same command IDs and receipts. Undo is the one that needs it: it is not idempotent, so a resent Undo without a receipt would remove a second squad.
-- **Alternative.** Resend unconfirmed purchases without receipts. A crash after the save but before the reply then buys the squad twice. The control run above measured exactly that: ten Warriors and zero gold.
+- **Alternative.** Resend unconfirmed purchases without receipts. A crash after the save but before the reply then buys the squad twice. `npm run demo:crash -- --control` reproduces exactly that: ten Warriors and zero gold.
 - **Commits.** Receipts in the room server: [ac05092](https://github.com/Bob-Zhu3/battle-sandbox/commit/ac05092). Saved with the hosted match: [bf314bd](https://github.com/Bob-Zhu3/battle-sandbox/commit/bf314bd). Crash check: [07cd57f](https://github.com/Bob-Zhu3/battle-sandbox/commit/07cd57f).
-- **Check.** `npm run demo:crash` ends both cases with Warriors 1–5, 60 gold and one receipt. `npm run demo:commands` loses an Undo reply and a Ready request in real browsers and checks that each acts once.
+- **Check.** `npm run demo:crash` ends both cases with Warriors 1–5, 60 gold and one receipt, and its `--control` run shows the double charge without receipts. `npm run demo:commands` loses an Undo reply and a Ready request in real browsers and checks that each acts once.
 
 ### 2. Keep hosted matches as saved checkpoints, not running processes
 
@@ -105,7 +108,7 @@ As a control, we temporarily disabled the receipt lookup in a separate checkout.
 - **Ready, Undo and Clear are resent only by a matching match service.** The client resends them after a reconnect only when the server's join reply says it keeps receipts for them (`controlReceipts`). GitHub Pages publishes the client on every push, but the hosted match service is deployed separately. Until it is redeployed, the new client sends these three the old way and does not resend them ([src/room-connection.ts](src/room-connection.ts)).
 - **Determinism is only checked on V8,** in Node and Chromium. JavaScript's `Math.sin`, `Math.atan2` and `Math.hypot` may round differently in Firefox or Safari. Matches are unaffected because browsers draw the server's snapshots, sent every 3 ticks. Only the single-player playground runs the simulation in the browser.
 - **Large crowds still stutter.** At 200 troops, roughly a third of frame intervals exceed 25 ms.
-- **The receipt control is not scripted.** It was run once in a separate checkout. No committed command reproduces the ten-Warrior failure yet.
+- **A killed process is not a power loss.** `npm run demo:crash` kills the server with SIGKILL, so every write it made is still in the operating system's cache. It tests the two commit boundaries and the retry, not a torn write or a power cut. The crash database sets `synchronous=FULL` and `fullfsync=ON`, but nothing here cuts power. The hosted service relies on D1's durability instead.
 
 ## How it works
 
