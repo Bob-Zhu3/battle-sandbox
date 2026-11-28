@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { crowdFormation } from "../src/crowd-formation.ts";
+import { CROWD_REFERENCES } from "./crowd-references.mjs";
 
 const {values} = parseArgs({options: {
   root: {type: "string", default: "."}, dpr: {type: "string", default: "1"},
@@ -21,10 +22,6 @@ const root = resolve(values.root);
 const profile = values.profile;
 const simulationOnly = values["sim-only"];
 const formations = Object.fromEntries(counts.map(count => [count, crowdFormation(count)]));
-const expected = {
-  80: "36e31553e2b06b2248c2c055c89a67f0abb801ef8c679b91f8a42c5357a349ce",
-  200: "e4a56e810ac2ed97e00131c8d3995d0f0d01eab5722b1ef682fa4447856c5628",
-};
 
 // This hook is compiled into a temporary copy only. It seeds the normal playground and
 // times its own RAF loop, real simulation steps and draw calls without extra pixel reads.
@@ -117,11 +114,13 @@ try {
     await page.evaluate(n => window.runCrowd(n), count);
     const runs = [];
     for (let i = 0; i < samples; i++) runs.push(await page.evaluate(n => window.runCrowd(n), count));
-    if (runs.some(r => r.hash !== expected[count])) throw Error("World at tick 152 differs from the reference for " + count + " troops: " + runs[0].hash);
+    // --root may measure an earlier checkout, so either recorded rule set is a valid reference.
+    const reference = Object.entries(CROWD_REFERENCES[count]).find(([, hash]) => runs.every(r => r.hash === hash))?.[0];
+    if (!reference) throw Error("World at tick 152 differs from the reference for " + count + " troops: " + runs[0].hash);
     const intervals = runs.flatMap(r => r.raf);
     const elapsed = intervals.reduce((a,b) => a+b, 0);
     const slow = intervals.filter(dt => dt > 25).length;
-    console.log(JSON.stringify({troops: count, draw: !simulationOnly, aliveAt152: runs[0].alive, hash: runs[0].hash,
+    console.log(JSON.stringify({troops: count, draw: !simulationOnly, aliveAt152: runs[0].alive, hash: runs[0].hash, reference,
       measuredFrames: intervals.length, fps: Number((1000*intervals.length/elapsed).toFixed(1)),
       rafMs: stats(intervals), framesOver25ms: slow, framePercentOver25ms: Number((100*slow/intervals.length).toFixed(1)),
       simMs: stats(runs.flatMap(r => r.sim)), canvasSubmitMs: stats(runs.flatMap(r => r.draw))}));

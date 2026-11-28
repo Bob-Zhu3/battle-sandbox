@@ -124,7 +124,7 @@ A connection loss reserves your seat for 60 seconds. Reopen the match to reclaim
 
 ## Measuring a crowded field
 
-`npm run bench:crowd` plays the same two mirrored armies used by the public crowd links. It measures browser animation-frame intervals over ticks 33–152, with one warm-up and three measured fights per army size. The old and new versions produced the same complete simulation-state hashes at tick 152, with 49 and 156 troops alive respectively.
+`npm run bench:crowd` plays the same two mirrored armies used by the public crowd links. It measures browser animation-frame intervals over ticks 33–152, with one warm-up and three measured fights per army size. The old and new versions produced the same complete simulation-state hashes at tick 152, with 49 and 156 troops alive respectively. The Lancer charge in `1d285ed` later changed both fights (49 and 152 alive), so the benchmark now checks the current hashes in [scripts/crowd-references.mjs](scripts/crowd-references.mjs) and still accepts the earlier pair for `--root` runs of older checkouts.
 
 | Initial troops | Before, frames/s | After, frames/s | Before, 95th-percentile frame interval | After, 95th-percentile frame interval |
 | ---: | ---: | ---: | ---: | ---: |
