@@ -35,10 +35,15 @@ export interface Snapshot {
   outcome: Outcome | null;
 }
 export interface PlacementMessage { round: number; commandId: number; action: PurchaseCommand }
+// Ready, Undo and Clear share the purchases' per-round command IDs, so a resent one returns its receipt.
+export interface ControlMessage { round: number; commandId: number; action: ControlAction }
+export type ReceiptedCommand = PlacementMessage | ControlMessage;
 export interface PlacementAck { type: "placement-ack"; round: number; commandId: number; unitIds: number[]; spellId?: number }
-export interface Joined { type: "joined"; team: Team; resumeToken: string }
-export type ClientMessage = { type: "join"; resumeToken?: string; remembered?: string[] } | PlacementMessage | { round: number; seq: number; action: ControlAction };
-export type ServerMessage = Snapshot | Joined | PlacementAck | { type: "error"; message: string; round?: number; commandId?: number };
+export interface CommandAck { type: "command-ack"; round: number; commandId: number }
+// controlReceipts tells a newer client that this server also keeps receipts for room controls.
+export interface Joined { type: "joined"; team: Team; resumeToken: string; controlReceipts?: true }
+export type ClientMessage = { type: "join"; resumeToken?: string; remembered?: string[] } | ReceiptedCommand | { round: number; seq: number; action: ControlAction };
+export type ServerMessage = Snapshot | Joined | PlacementAck | CommandAck | { type: "error"; message: string; round?: number; commandId?: number };
 export interface OnlineExchange { events: ServerMessage[]; close?: number; retry?: boolean }
 
 export const CLOSE = { leave: 4000, full: 4001, expired: 4002, replaced: 4003 } as const;

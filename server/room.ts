@@ -1,7 +1,7 @@
 import { floorAfterCast, makeFieldSpell, SPELLS, spellKind } from "../src/spells.ts";
 import { BRUSH_SPACING, type ArenaPoint } from "../src/deployment.ts";
 import { Battle, battleOutcome, createBattle, stepBattle, TICKS_PER_SECOND, ARENA, type Outcome, type Placement, type Team } from "../src/simulation.ts";
-import { restoreUnitKinds, type Joined, type PlacementAck, type RoomPhase, type Seat, type Snapshot } from "../src/room-protocol.ts";
+import { restoreUnitKinds, type CommandAck, type Joined, type PlacementAck, type RoomPhase, type Seat, type Snapshot } from "../src/room-protocol.ts";
 
 import { campFor, inCamp, makeBase, COUNTDOWN_TICKS, GOLD_PER_SECOND, MATCHES, STARTING_GOLD, type MatchMode } from "../src/battlefield.ts";
 import { bountyFor } from "../src/transformations.ts";
@@ -12,10 +12,10 @@ export function record(value: unknown): value is Record<string, unknown> {
 }
 
 interface Stroke { team: Team; units: Placement[] }
-interface Receipt { ack: PlacementAck; type: string; points: readonly ArenaPoint[] }
+interface Receipt { ack: PlacementAck | CommandAck; type: string; points: readonly ArenaPoint[] }
 interface Player { token: string; receipts: Map<number, Receipt> }
 
-// This server-only checkpoint includes the private reconnect tokens and purchase receipts.
+// This server-only checkpoint includes the private reconnect tokens and command receipts.
 // Only snapshot() returns data suitable for a player.
 export interface RoomCheckpoint {
   state: Snapshot;
@@ -70,7 +70,7 @@ export class Room {
     this.seats[team]!.reserved = false;
     if (isNew) this.rebuild();
     this.startWhenReady();
-    return { type: "joined", team, resumeToken: player.token };
+    return { type: "joined", team, resumeToken: player.token, controlReceipts: true };
   }
 
   disconnect(team: Team) {
@@ -127,7 +127,7 @@ export class Room {
     const saved = player.receipts.get(commandId);
     if (saved) {
       const samePurchase = spell ? saved.type === SPELLS[spell].command : placementKind(saved.type) === kind;
-      if (!samePurchase || saved.points.length !== points.length || !saved.points.every((unit, i) => {
+      if (!samePurchase || saved.ack.type !== "placement-ack" || saved.points.length !== points.length || !saved.points.every((unit, i) => {
         const point = points[i];
         return record(point) && unit.x === point.x && unit.y === point.y;
       })) return "That placement ID already belongs to a different stroke.";
@@ -191,6 +191,27 @@ export class Room {
       this.strokes.push(stroke);
       this.rebuild();
     }
+    return { ack, fresh: true };
+  }
+
+  // A resent Ready, Undo or Clear finds its receipt instead of acting twice. Errors are not stored,
+  // so a command that failed can be tried again, as with purchases.
+  command(team: Team, round: number, commandId: number, action: unknown): string | { ack: CommandAck; fresh: boolean } {
+    const player = this.players[team];
+    if (!player || !this.seats[team]!.connected) return "Your seat is not connected.";
+    if (round !== this.round) return "That round has ended.";
+    if (!Number.isSafeInteger(commandId) || commandId < 1) return "Invalid room command ID.";
+    if (!record(action) || typeof action.type !== "string") return "Unknown room command.";
+    const saved = player.receipts.get(commandId);
+    if (saved) {
+      if (saved.ack.type !== "command-ack" || saved.type !== action.type) return "That command ID already belongs to a different command.";
+      return { ack: saved.ack, fresh: false };
+    }
+    const problem = this.control(team, action);
+    if (problem) return problem;
+    const ack: CommandAck = { type: "command-ack", round, commandId };
+    // New round clears every receipt and restarts command IDs; its old round number is its receipt.
+    if (this.round === round) player.receipts.set(commandId, { ack, type: action.type, points: [] });
     return { ack, fresh: true };
   }
 

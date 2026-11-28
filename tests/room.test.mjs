@@ -71,6 +71,46 @@ test("receipts are scoped to a player and round, and survive Undo, a full field,
   assert.notDeepEqual(next.ack.unitIds, accepted.ack.unitIds);
 });
 
+test("a resent Undo or Ready returns its receipt instead of acting twice, even from a restored checkpoint", () => {
+  const room = new Room();
+  assert.equal(room.join().controlReceipts, true);
+  room.join();
+  const ack = commandId => ({ type: "command-ack", round: 1, commandId });
+  room.place("red", 1, 1, place(at(100)));
+  room.place("red", 1, 2, place(at(150), at(150, 204)));
+  // Red holds two squads: #1 is Warrior 1, #2 is Warriors 2 and 3. 120 - 3 × 12 = 84 gold.
+  assert.equal(room.gold.red, 84);
+  assert.deepEqual(room.command("red", 1, 3, { type: "undo" }), { ack: ack(3), fresh: true });
+  assert.deepEqual(room.command("red", 1, 3, { type: "undo" }), { ack: ack(3), fresh: false });
+  assert.deepEqual(room.world.units.map(u => u.id), [1], "the resent Undo leaves the first squad");
+  assert.equal(room.gold.red, 108);
+  assert.match(room.command("red", 1, 3, { type: "clear" }), /different command/);
+  assert.match(room.command("red", 1, 1, { type: "undo" }), /different command/);
+  assert.match(room.place("red", 1, 3, place(at(100))), /different stroke/);
+  for (const badId of [undefined, 0, -1, 1.5, "4"]) assert.match(room.command("red", 1, badId, { type: "ready" }), /command ID/);
+  assert.match(room.command("red", 2, 4, { type: "ready" }), /round has ended/);
+
+  room.place("blue", 1, 1, place(at(700)));
+  assert.deepEqual(room.command("blue", 1, 2, { type: "ready" }).fresh, true);
+  assert.deepEqual(room.command("red", 1, 4, { type: "ready" }), { ack: ack(4), fresh: true });
+  assert.equal(room.phase, "countdown");
+  // The same Ready without its receipt would now be refused.
+  assert.match(room.control("red", { type: "ready" }), /Deployment has ended/);
+  const restored = Room.restore(JSON.parse(JSON.stringify(room.checkpoint(9))));
+  assert.deepEqual(restored.command("red", 1, 4, { type: "ready" }), { ack: ack(4), fresh: false });
+  assert.deepEqual(restored.command("red", 1, 3, { type: "undo" }), { ack: ack(3), fresh: false });
+  assert.deepEqual(restored.world.units.map(u => u.id), [1, 4]);
+
+  // New round restarts command IDs, so it keeps no receipt: its old round number turns a resend away.
+  restored.phase = "finished";
+  assert.deepEqual(restored.command("blue", 1, 3, { type: "new-round" }), { ack: { type: "command-ack", round: 1, commandId: 3 }, fresh: true });
+  assert.equal(restored.round, 2);
+  assert.match(restored.command("blue", 1, 3, { type: "new-round" }), /round has ended/);
+  assert.equal(restored.round, 2);
+  // Command 3 is free again in round 2. Troop IDs keep counting: 1–4 were used, so the next is 5.
+  assert.deepEqual(restored.place("blue", 2, 3, place(at(700))), { ack: { type: "placement-ack", round: 2, commandId: 3, unitIds: [5] }, fresh: true });
+});
+
 test("a fresh tab reclaims its remembered team only when that player is disconnected", () => {
   const room = new Room();
   const red = room.join();
@@ -134,7 +174,9 @@ function client(url, { resumeToken, drop } = {}) {
     const key = "positions" in action ? "commandId" : "seq";
     socket.send(JSON.stringify({ [key]: id, round, action }));
   }
-  return { socket, messages, wait, send };
+  // Current clients number Ready, Undo and Clear with the purchases' command IDs.
+  const command = (commandId, round, action) => socket.send(JSON.stringify({ commandId, round, action }));
+  return { socket, messages, wait, send, command };
 }
 
 test("deployment survives a lost five-Warrior receipt and retries return the original five IDs", async t => {
@@ -170,6 +212,75 @@ test("deployment survives a lost five-Warrior receipt and retries return the ori
   assert.deepEqual(a, b);
   assert.deepEqual(a.world, held.world);
   assert.deepEqual([a.round, a.phase, a.world.tick], [1, "deploy", 0]);
+});
+
+const dropFirst = type => {
+  const held = {};
+  return { held, drop(event, socket) {
+    if (event.type !== type || held.event) return false;
+    held.event = event;
+    socket.terminate();
+    return true;
+  } };
+};
+
+test("an Undo whose confirmation was lost is resent after reconnecting and removes only one squad", async t => {
+  const url = await serve(t);
+  const lost = dropFirst("command-ack");
+  const red = client(url, lost);
+  const seat = await red.wait(e => e.type === "joined");
+  const blue = client(url);
+  await blue.wait(e => e.type === "joined");
+  red.send(1, 1, place(at(120)));
+  red.send(2, 1, place(at(240), at(264)));
+  await blue.wait(e => e.type === "snapshot" && e.world.units.length === 3);
+  red.command(3, 1, { type: "undo" });
+  const held = await blue.wait(e => e.type === "snapshot" && e.seats.red.reserved);
+  assert.deepEqual(held.world.units.map(u => u.id), [1]);
+  assert.deepEqual(lost.held.event, { type: "command-ack", round: 1, commandId: 3 });
+
+  const again = client(url, { resumeToken: seat.resumeToken });
+  assert.deepEqual(await again.wait(e => e.type === "joined"), seat);
+  again.command(3, 1, { type: "undo" });
+  assert.deepEqual(await again.wait(e => e.type === "command-ack"), lost.held.event);
+  again.command(4, 1, { type: "ready" });
+  const done = e => e.type === "snapshot" && e.seats.red.ready;
+  const [a, b] = await Promise.all([again.wait(done), blue.wait(done)]);
+  assert.deepEqual(a, b);
+  assert.deepEqual(a.world.units.map(u => u.id), [1], "Warrior 1 survives the resent Undo");
+  assert.equal(a.gold.red, 108);
+  assert.deepEqual(again.messages.filter(e => e.type === "error"), []);
+});
+
+test("a Ready whose confirmation was lost returns its receipt, and both players see the countdown it started", async t => {
+  const url = await serve(t);
+  const lost = dropFirst("command-ack");
+  const red = client(url, lost);
+  const seat = await red.wait(e => e.type === "joined");
+  const blue = client(url);
+  await blue.wait(e => e.type === "joined");
+  red.send(1, 1, place(at(300)));
+  blue.send(1, 1, place(at(660)));
+  await blue.wait(e => e.type === "snapshot" && e.world.units.length === 2);
+  blue.command(2, 1, { type: "ready" });
+  await blue.wait(e => e.type === "command-ack");
+  red.command(2, 1, { type: "ready" });
+  const counting = await blue.wait(e => e.type === "snapshot" && e.phase === "countdown");
+  assert.deepEqual([counting.round, counting.seats.red.ready, counting.seats.blue.ready], [1, true, true]);
+  await blue.wait(e => e.type === "snapshot" && e.seats.red.reserved);
+  assert.deepEqual(lost.held.event, { type: "command-ack", round: 1, commandId: 2 });
+
+  const again = client(url, { resumeToken: seat.resumeToken });
+  await again.wait(e => e.type === "joined");
+  const back = await again.wait(e => e.type === "snapshot");
+  assert.notEqual(back.phase, "deploy");
+  again.command(2, 1, { type: "ready" });
+  assert.deepEqual(await again.wait(e => e.type === "command-ack"), lost.held.event);
+  const running = await again.wait(e => e.type === "snapshot" && e.phase === "running");
+  assert.deepEqual(await blue.wait(e => e.type === "snapshot" && e.revision === running.revision), running);
+  const phases = blue.messages.filter(e => e.type === "snapshot").map(e => e.phase);
+  assert.equal(phases.filter((phase, i) => phase === "countdown" && phases[i - 1] === "deploy").length, 1, "one countdown began");
+  assert.deepEqual(again.messages.filter(e => e.type === "error"), []);
 });
 
 test("a superseded connection cannot release a seat, and expiry invalidates its token", async t => {

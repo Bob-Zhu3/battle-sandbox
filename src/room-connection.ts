@@ -1,4 +1,4 @@
-import { CLOSE, restoreUnitKinds, type ClientMessage, type PlacementMessage, type RoomAction, type ServerMessage, type Snapshot } from "./room-protocol.ts";
+import { CLOSE, restoreUnitKinds, type ClientMessage, type ReceiptedCommand, type RoomAction, type ServerMessage, type Snapshot } from "./room-protocol.ts";
 import { MATCHES, type MatchMode, type Team } from "./battlefield.ts";
 import { isMatchId } from "./match-link.ts";
 import { OnlineWire } from "./online-wire.ts";
@@ -11,7 +11,7 @@ interface Callbacks {
   error(message: string): void;
 }
 
-interface TabSession { resumeToken?: string; team?: Team; round: number; nextId: number; pending: PlacementMessage[] }
+interface TabSession { resumeToken?: string; team?: Team; round: number; nextId: number; pending: ReceiptedCommand[] }
 function emptySession(): TabSession { return { round: 0, nextId: 1, pending: [] }; }
 function stored(storageKey: string, team?: Team): TabSession {
   try {
@@ -33,6 +33,8 @@ export function connectRoom(mode: MatchMode, callbacks: Callbacks) {
   let online = false;
   let stopped = false;
   let seq = 0;
+  // Set by each server's join reply. An older server applies a resent Undo again, so controls wait for it.
+  let controlReceipts = false;
   let backoff = 350;
   let retryTimer: number | undefined;
   const onlineConfig = document.querySelector<HTMLMetaElement>('meta[name="battle-online"]');
@@ -78,6 +80,7 @@ export function connectRoom(mode: MatchMode, callbacks: Callbacks) {
     };
     const handshake = hosted && !useHttp ? window.setTimeout(fallback,2600) : undefined;
     seq = 0;
+    controlReceipts = false;
     socket.addEventListener("open", () => {
       if (stopped || current !== socket) return;
       const remembered = MATCHES[mode].teams.map(team => stored(storageKey, team)).flatMap(seat => seat.resumeToken ? [seat.resumeToken] : []);
@@ -97,11 +100,13 @@ export function connectRoom(mode: MatchMode, callbacks: Callbacks) {
               (previous.round > session.round || (previous.round === session.round && previous.nextId >= session.nextId))) session = previous;
           session.resumeToken = event.resumeToken;
           session.team = event.team;
+          controlReceipts = event.controlReceipts === true;
           save();
           callbacks.joined(event.team);
           break;
         }
         case "placement-ack":
+        case "command-ack":
           forget(event.round, event.commandId);
           break;
         case "error":
@@ -119,7 +124,9 @@ export function connectRoom(mode: MatchMode, callbacks: Callbacks) {
             backoff = 350;
             callbacks.state("online");
             // Only the first snapshot on this connection authorizes retries for this round.
-            for (const entry of session.pending) transmit(entry);
+            const resend = session.pending.filter(entry => "positions" in entry.action || controlReceipts);
+            if (resend.length !== session.pending.length) { session.pending = resend; save(); }
+            for (const entry of resend) transmit(entry);
           }
           callbacks.snapshot(event);
           break;
@@ -146,8 +153,9 @@ export function connectRoom(mode: MatchMode, callbacks: Callbacks) {
 
   function send(action: RoomAction) {
     if (!online || stopped || socket.readyState !== WebSocket.OPEN) return;
-    if ("positions" in action) {
-      const entry = { round: session.round, commandId: session.nextId++, action };
+    if ("positions" in action || controlReceipts) {
+      // Save the command before sending it, so a reply lost with the connection can be retried.
+      const entry = { round: session.round, commandId: session.nextId++, action } as ReceiptedCommand;
       session.pending.push(entry);
       save();
       transmit(entry);

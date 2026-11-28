@@ -24,8 +24,8 @@ Three parts hold the project's own decisions. Each has checks whose expected res
 | Component | What it decides | Main files | Checked by |
 | --- | --- | --- | --- |
 | Combat engine | Movement, targeting and damage on a fixed 60-tick clock. Distance ties break by stable ID and all damage on a tick lands together, so the same placements always produce the same battle. | [src/simulation.ts](src/simulation.ts), [src/units.ts](src/units.ts) | [tests/duel.test.mjs](tests/duel.test.mjs): two 40 HP Warriors in reach trade 10-damage hits on ticks 1, 31, 61 and 91 and fall on the same tick. |
-| Match server | Territory and gold checks, troop IDs, seats held for 60 seconds after a disconnect, and purchase receipts. The hosted service saves the world, seats and receipts in one version-checked write. | [server/room.ts](server/room.ts), [server/online-match.ts](server/online-match.ts), [server/match-database.ts](server/match-database.ts), [server/socket.ts](server/socket.ts) | `npm run demo:crash`, [tests/online-match.test.mjs](tests/online-match.test.mjs), [tests/room.test.mjs](tests/room.test.mjs) |
-| Reconnecting client | Saves each purchase in browser storage before sending it, resends unconfirmed purchases after reconnecting, reclaims the seat with its token, and switches from WebSockets to HTTPS when the hosted socket doesn't open. | [src/room-connection.ts](src/room-connection.ts), [src/online-wire.ts](src/online-wire.ts) | `npm run demo:retry`, `npm run demo:reconnect`, `npm run check:invites` |
+| Match server | Territory and gold checks, troop IDs, seats held for 60 seconds after a disconnect, and receipts for purchases, Ready, Undo and Clear. The hosted service saves the world, seats and receipts in one version-checked write. | [server/room.ts](server/room.ts), [server/online-match.ts](server/online-match.ts), [server/match-database.ts](server/match-database.ts), [server/socket.ts](server/socket.ts) | `npm run demo:crash`, [tests/online-match.test.mjs](tests/online-match.test.mjs), [tests/room.test.mjs](tests/room.test.mjs) |
+| Reconnecting client | Saves each purchase, Ready, Undo and Clear in browser storage before sending it, resends the unconfirmed ones after reconnecting, reclaims the seat with its token, and switches from WebSockets to HTTPS when the hosted socket doesn't open. | [src/room-connection.ts](src/room-connection.ts), [src/online-wire.ts](src/online-wire.ts) | `npm run demo:retry`, `npm run demo:commands`, `npm run demo:reconnect`, `npm run check:invites` |
 
 The 44 troops and buildings, 10 spells, artwork and sound are game content built on the engine, not separate components. [docs/gameplay.md](docs/gameplay.md) describes them.
 
@@ -52,6 +52,7 @@ Expected values are worked out by hand rather than read back from the code under
 | `npm run typecheck` | Strict TypeScript across the game and the server |
 | `npm run demo:crash` | Kill and restart the server at both sides of a purchase save and verify both windows and the recovered database |
 | `npm run demo:retry` | Drop confirmation of a five-Warrior stroke, disconnect and return with the original five IDs and one charge |
+| `npm run demo:commands` | Lose Red's Undo confirmation after the server applied it, then lose Red's Ready before the server sees it. The real client reconnects and resends both: one squad is removed, one countdown starts, and both windows agree |
 | `npm run demo:reconnect` | Disconnect Blue after the first hit, catch up to the live fight and verify both browsers agree through the fall of a base |
 | `npm run demo:room -- --headed` | Two browser windows drawing at the same time, then recruiting during a base battle |
 | `npm run check:invites` | Create two independent duels, share an invite between desktop and phone-sized browsers, reconnect during combat, and start a three-player free-for-all. Pass a running site's URL to exercise the deployed game, and add `--http --duel-only` to exercise the HTTPS fallback. |
@@ -79,10 +80,10 @@ As a control, we temporarily disabled the receipt lookup in a separate checkout.
 
 ### 1. Save each purchase's receipt in the same write as the world
 
-- **Choice.** Each purchase carries its round and a command ID. The server stores its reply, the receipt, together with the troops and gold the purchase changed, in one version-checked write. A repeated command gets the stored reply instead of buying again.
+- **Choice.** Each purchase carries its round and a command ID. The server stores its reply, the receipt, together with the troops and gold the purchase changed, in one version-checked write. A repeated command gets the stored reply instead of buying again. Ready, Undo and Clear use the same command IDs and receipts. Undo is the one that needs it: it is not idempotent, so a resent Undo without a receipt would remove a second squad.
 - **Alternative.** Resend unconfirmed purchases without receipts. A crash after the save but before the reply then buys the squad twice. The control run above measured exactly that: ten Warriors and zero gold.
 - **Commits.** Receipts in the room server: [ac05092](https://github.com/Bob-Zhu3/battle-sandbox/commit/ac05092). Saved with the hosted match: [bf314bd](https://github.com/Bob-Zhu3/battle-sandbox/commit/bf314bd). Crash check: [07cd57f](https://github.com/Bob-Zhu3/battle-sandbox/commit/07cd57f).
-- **Check.** `npm run demo:crash` ends both cases with Warriors 1–5, 60 gold and one receipt.
+- **Check.** `npm run demo:crash` ends both cases with Warriors 1–5, 60 gold and one receipt. `npm run demo:commands` loses an Undo reply and a Ready request in real browsers and checks that each acts once.
 
 ### 2. Keep hosted matches as saved checkpoints, not running processes
 
@@ -101,7 +102,7 @@ As a control, we temporarily disabled the receipt lookup in a separate checkout.
 ## Known limitations
 
 - **A local server crash ends its matches.** `npm run play`, `npm run dev`, `npm run preview` and `npm start` keep matches in memory ([server/socket.ts](server/socket.ts)). Only the hosted service survives a restart. `npm run demo:crash` runs that hosted handler against a local SQLite file.
-- **Undo, Clear and Ready are not resent.** If the connection drops before the server receives one, it is lost and the player has to press it again. Only purchases carry receipts and are resent ([src/room-connection.ts](src/room-connection.ts)).
+- **Ready, Undo and Clear are resent only by a matching match service.** The client resends them after a reconnect only when the server's join reply says it keeps receipts for them (`controlReceipts`). GitHub Pages publishes the client on every push, but the hosted match service is deployed separately. Until it is redeployed, the new client sends these three the old way and does not resend them ([src/room-connection.ts](src/room-connection.ts)).
 - **Determinism is only checked on V8,** in Node and Chromium. JavaScript's `Math.sin`, `Math.atan2` and `Math.hypot` may round differently in Firefox or Safari. Matches are unaffected because browsers draw the server's snapshots, sent every 3 ticks. Only the single-player playground runs the simulation in the browser.
 - **Large crowds still stutter.** At 200 troops, roughly a third of frame intervals exceed 25 ms.
 - **The receipt control is not scripted.** It was run once in a separate checkout. No committed command reproduces the ten-Warrior failure yet.
@@ -116,11 +117,11 @@ The browser playground and Node match server share a deterministic 60-tick simul
 
 The server validates territory and funds, assigns IDs and sends snapshots of the same 960 × 360 arena to every browser. The local Node server broadcasts over WebSockets. The hosted game also supports HTTPS when a network blocks the socket connection. The invite identifies the field. Each browser stores its own separate seat token for that match.
 
-GitHub Pages serves the game, artwork, and sound. The separate match server saves the world, seat reservations and purchase receipts together in a database. Each update checks the previous version before committing, so purchases from two players can land together. When a match wakes, the shared simulation advances by the elapsed number of ticks. Expired room records are reclaimed as new matches are created. Run `npm run build:site` to build the match server and its database migration. When changing shared rules or the multiplayer protocol, deploy that server with the matching client release.
+GitHub Pages serves the game, artwork, and sound. The separate match server saves the world, seat reservations and command receipts together in a database. Each update checks the previous version before committing, so purchases from two players can land together. When a match wakes, the shared simulation advances by the elapsed number of ticks. Expired room records are reclaimed as new matches are created. Run `npm run build:site` to build the match server and its database migration. When changing shared rules or the multiplayer protocol, deploy that server with the matching client release.
 
 ### Reconnecting
 
-A connection loss reserves your seat for 60 seconds. Reopen the match to reclaim your color, gold and current view of the battle. The server keeps running while you are away. Accepted purchases have IDs scoped to the player and round. Retrying a stroke or spell returns the original IDs and charges once. **Leave match** releases the seat immediately. A departure before battle unlocks the other players' formations. During battle, a departed army fights on while another player remains.
+A connection loss reserves your seat for 60 seconds. Reopen the match to reclaim your color, gold and current view of the battle. The server keeps running while you are away. Accepted purchases have IDs scoped to the player and round. Retrying a stroke or spell returns the original IDs and charges once. Ready, Undo and Clear share those IDs, so a resent Undo returns its receipt instead of removing another squad. **Leave match** releases the seat immediately. A departure before battle unlocks the other players' formations. During battle, a departed army fights on while another player remains.
 
 ## Measuring a crowded field
 

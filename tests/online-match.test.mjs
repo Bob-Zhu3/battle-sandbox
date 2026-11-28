@@ -101,3 +101,25 @@ test("an online free-for-all requires three seats, accepts four and keeps a fift
   f.skip(3100);const w=snapshot(await req(sync(clients[0])));
   assert.equal(w.phase,"running");assert.equal(w.world.bases.length,4);
 });
+
+test("a hosted Undo resent by a returning player acts once, and so does its Ready",async()=>{
+  const f=field(),a=crypto.randomUUID(),b=crypto.randomUUID(),id="77777777777777777777";
+  const req=input=>f.request("duel",id,input);
+  const seat=(await req(hello(a))).events[0];await req(hello(b));
+  assert.equal(seat.controlReceipts,true);
+  const second=put(160);second.commandId=2;
+  await req(sync(a,put(100),second));
+  const undo={round:1,commandId:3,action:{type:"undo"}},readyNow={round:1,commandId:4,action:{type:"ready"}};
+  const first=await req(sync(a,undo,readyNow));
+  assert.deepEqual(first.events.slice(0,2),[{type:"command-ack",round:1,commandId:3},{type:"command-ack",round:1,commandId:4}]);
+  // The replies are lost with the connection. The returning tab resends both saved commands.
+  await req({op:"disconnect",client:a});
+  const fresh=crypto.randomUUID();
+  assert.equal((await req(hello(fresh,seat.resumeToken))).events[0].team,"red");
+  const again=await req(sync(fresh,undo,readyNow));
+  assert.deepEqual(again.events.slice(0,2),first.events.slice(0,2));
+  assert.ok(!again.events.some(e=>e.type==="error"));
+  const world=snapshot(again);
+  assert.deepEqual(world.world.units.map(u=>u.id),[1],"one Undo removed Warrior 2 only");
+  assert.equal(world.gold.red,108);assert.equal(world.seats.red.ready,true);
+});

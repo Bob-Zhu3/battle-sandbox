@@ -11,13 +11,14 @@ import { ROOM_SOCKET } from "../src/room-protocol.ts";
 import { ARENA } from "../src/simulation.ts";
 import { runRetryDemo } from "./demo-retry.mjs";
 import { runBattleReconnect } from "./demo-reconnect.mjs";
+import { runCommandRetry } from "./demo-commands.mjs";
 
 const { values } = parseArgs({ options: {
   headed: { type: "boolean" }, "keep-open": { type: "boolean" }, channel: { type: "string" },
   output: { type: "string" }, url: { type: "string" },
-  retry: { type: "boolean" }, reconnect: { type: "boolean" }, headless: { type: "boolean" },
+  retry: { type: "boolean" }, reconnect: { type: "boolean" }, commands: { type: "boolean" }, headless: { type: "boolean" },
 } });
-const recoveryDemo = values.retry || values.reconnect;
+const recoveryDemo = values.retry || values.reconnect || values.commands;
 const headed = !values.headless && (recoveryDemo || values.headed || values["keep-open"] || false);
 const channel = values.channel ?? (existsSync(chromium.executablePath()) ? undefined : "chrome");
 const output = values.output && resolve(values.output);
@@ -241,10 +242,10 @@ async function runBattleDemo() {
 
 try {
   if (recoveryDemo) {
-    const demo = values.reconnect ? runBattleReconnect : runRetryDemo;
+    const demo = values.reconnect ? runBattleReconnect : values.commands ? runCommandRetry : runRetryDemo;
     const { players, proof } = await demo({ openPlayer, move, checkCanvas, capture, headed });
     if (output) {
-      const filename = values.reconnect ? "battle-reconnect-proof.json" : "retry-proof.json";
+      const filename = values.reconnect ? "battle-reconnect-proof.json" : values.commands ? "commands-proof.json" : "retry-proof.json";
       await writeFile(join(output, filename), JSON.stringify(proof, null, 2) + "\n");
       await writeFile(join(output, "frames.json"), JSON.stringify(captures));
     }

@@ -16,6 +16,13 @@ export function applyRoomMessage(room: Room, team: Team, message: unknown, lastS
     if (typeof result === "string") return {changed:false,seq:lastSeq,reply:{type:"error",message:result,round,commandId}};
     return {changed:result.fresh,seq:lastSeq,reply:result.ack};
   }
+  if (commandId !== undefined) {
+    if (typeof round !== "number" || typeof commandId !== "number") return error("A room command needs its round and command ID.");
+    const result = room.command(team,round,commandId,action);
+    if (typeof result === "string") return {changed:false,seq:lastSeq,reply:{type:"error",message:result,round,commandId}};
+    return {changed:result.fresh,seq:lastSeq,reply:result.ack};
+  }
+  // Older clients number controls per connection instead and never resend them.
   if (round !== room.round) return error("That round has ended.");
   if (typeof seq !== "number" || !Number.isSafeInteger(seq) || seq < 1) return error("Invalid command number.");
   if (seq <= lastSeq) return error("That command was already received.");

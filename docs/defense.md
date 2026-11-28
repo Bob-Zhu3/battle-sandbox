@@ -13,7 +13,7 @@ Use a fresh clone, Node.js 22.18 or later, and Chrome or Playwright Chromium. Ru
 | 7–11 min | Walk through one purchase from the [client's pending commands](../src/room-connection.ts) to the [server's receipt](../server/room.ts) and the [database save](../server/match-database.ts). A confirmation can be lost even when the purchase succeeded. |
 | 11–14 min | Run `node --test --test-name-pattern="online invites isolate" tests/online-match.test.mjs`. Red buys five Warriors while Blue buys one. One save reads an old version and is rejected. The request reloads, and both browsers get the same six troops. The test checks for the rejected save itself. |
 | 14–17 min | Open the [200-troop fixture](https://bob-zhu3.github.io/battle-sandbox/?demo=crowd). The [before-and-after measurements](../README.md#measuring-a-crowded-field) show how turning drawing off isolated the slow part. Explain what still stutters at this size. |
-| 17–20 min | Demonstrate or explain the limit on Ready below. Leave time for questions. |
+| 17–20 min | Run `npm run demo:commands` to answer the question below. Leave time for questions. |
 
 ## Predict the outcome
 
@@ -28,4 +28,4 @@ The [demo](../scripts/demo-crash.mjs) checks the local SQLite file and the IDs a
 
 ## One question to practice
 
-**If Blue presses Ready and the connection drops before the message arrives, what does the server remember?** Blue is still unready. Purchases get a saved receipt and are resent on reconnect. Ready currently has neither guarantee, so Blue must press it again. A next test would drop just that message, reconnect, and check that both browsers agree about whether the countdown started.
+**If Blue presses Ready and the connection drops before the message arrives, what does the server remember?** Blue is still unready, because the server never saw the message. The browser saved the Ready with a command ID before sending it, the same way it saves purchases, and resends it after reconnecting. The server then applies it once and the countdown starts. If the server had applied it and only the reply was lost, the resend returns the stored receipt instead. `npm run demo:commands` drops Red's Ready before it reaches the server, and an Undo confirmation after the server applied it, then checks that both browsers agree on one countdown and on which squad remains.
