@@ -20,21 +20,24 @@ test("an invite keeps its game directory and shares only the match ID", () => {
   assert.equal(matchLink(home + "room/?ids=1").href, home + "room/");
 });
 
-function field() {
+function field(rewrite) {
   const sqlite = new DatabaseSync(":memory:");
   sqlite.exec(readFileSync(new URL("../drizzle/0000_online_rooms.sql",import.meta.url),"utf8"));
-  const db = sqliteBinding(sqlite);
+  const binding = sqliteBinding(sqlite);
+  // A control test can rewrite the store's SQL before it reaches SQLite.
+  const db = rewrite ? {prepare:sql=>binding.prepare(rewrite(sql))} : binding;
   let now=10_000;
   // Saves the database turned away. A race test reads this to prove its requests really collided.
   const saves={rejected:0};
   return {
     skip(ms){now+=ms;}, db, saves,
-    async request(mode,id,input) {
+    // skew offsets this request's clock, as on another instance whose clock runs fast or slow.
+    async request(mode,id,input,skew=0) {
       // A new store on every request also exercises reconnect after a process restart.
       for(let i=0;i<42;i++){
         const store=matchDatabase(db);
         const counted={read:store.read,async save(...args){const ok=await store.save(...args);if(!ok)saves.rejected++;return ok;}};
-        const reply=await exchange(counted,mode,id,input,()=>now);
+        const reply=await exchange(counted,mode,id,input,()=>now+skew);
         if(!reply.retry)return reply;
       }
       assert.fail("The hosted match failed to catch up.");
@@ -72,6 +75,33 @@ test("online invites isolate concurrent games, seats and receipts and survive a 
   assert.equal((await f.request("duel",id,sync(a,put(315)))).close,CLOSE.replaced);
 });
 
+test("control: without the version check the same concurrent purchases lose one player's acknowledged troops",async()=>{
+  // The README's manual mutation, applied in the binding: a save may overwrite any newer version.
+  let mutated=0;
+  const f=field(sql=>{
+    if(!sql.startsWith("UPDATE"))return sql;
+    assert.ok(sql.includes("AND version=?"),"The control no longer finds AND version=? in the save: "+sql);
+    mutated++;return sql.replace("AND version=?","AND version>=?");
+  });
+  const a=crypto.randomUUID(),b=crypto.randomUUID(),req=input=>f.request("duel","55555555555555555555",input);
+  assert.equal((await req(hello(a))).events[0].team,"red");assert.equal((await req(hello(b))).events[0].team,"blue");
+  const stroke=put(205);stroke.action.positions=Array.from({length:5},(_,i)=>({x:205+i*24,y:180}));
+  const before=mutated;
+  const [red,blue]=(await Promise.all([req(sync(a,stroke)),req(sync(b,put(755)))])).map(r=>r.events.find(e=>e.type==="placement-ack"));
+  assert.equal(mutated-before,2,"Both purchases must save through the rewritten UPDATE");
+  assert.equal(f.saves.rejected,0,"Without the version check neither save is turned away");
+  // Both requests read the same match, so each player was told it bought and both got IDs from 1.
+  assert.ok(red&&blue,"Each player received a placement-ack");
+  assert.deepEqual(red.unitIds,[1,2,3,4,5]);assert.deepEqual(blue.unitIds,[1]);
+  const units=snapshot(await req(sync(a))).world.units,owner=id=>units.find(u=>u.id===id)?.team;
+  assert.ok(units.length<6,"A fresh sync shows fewer than the 6 acknowledged troops");
+  // Either save may land last. The field then holds that player's purchase and nothing else.
+  const winner=units[0]?.team,[won,lost]=winner==="red"?[red,blue]:[blue,red],loser=winner==="red"?"blue":"red";
+  assert.deepEqual(units.map(u=>u.team+u.id),won.unitIds.map(id=>winner+id),"Exactly one purchase survives");
+  assert.ok(lost.unitIds.every(id=>owner(id)!==loser),"The other player has none of its acknowledged troops");
+  assert.equal(owner(lost.unitIds[0]),winner,"Its first acknowledged ID now names an enemy troop");
+});
+
 test("a hosted battle advances with all browsers away and both returning players see the same HP, result and seats",async()=>{
   const f=field(),a=crypto.randomUUID(),b=crypto.randomUUID(),id="33333333333333333333";
   const req=input=>f.request("duel",id,input);
@@ -87,6 +117,31 @@ test("a hosted battle advances with all browsers away and both returning players
   const second=snapshot(await req(sync(bb))),first=snapshot(await req(sync(aa)));
   assert.deepEqual(first,second);assert.equal(first.phase,"finished");assert.equal(first.outcome,"red");
   assert.ok(first.world.tick>contact.world.tick);assert.equal(first.world.bases[1].hp,0);
+});
+
+test("an instance with a slow clock pauses a hosted battle instead of rewinding it, and the reference clock never reports less than a fast one did",async()=>{
+  const f=field(),a=crypto.randomUUID(),b=crypto.randomUUID(),req=(input,skew)=>f.request("duel","66666666666666666666",input,skew);
+  const view=async(client,skew,...commands)=>{
+    const reply=await req(sync(client,...commands),skew),s=snapshot(reply);
+    assert.equal(s.phase,"running");
+    return {tick:s.world.tick,units:s.world.units,ack:reply.events.find(e=>e.type==="placement-ack")};
+  };
+  await req(hello(a));await req(hello(b));
+  await req(sync(a,put(205)));await req(sync(b,put(755)));await req(sync(a,ready));await req(sync(b,ready));
+  // Both are Ready at 10 s on the reference clock. The 3 s countdown ends at 13 s, then 60 ticks per second.
+  f.skip(4000);
+  const t1=(await view(b)).tick;
+  assert.equal(t1,60);
+  // Red buys on an instance 2 s slow, so that instance saves. At its own 12 s the countdown has not ended, yet the battle holds at tick 60.
+  const late=await view(a,-2000,{round:1,commandId:2,action:{type:"place-warriors",positions:[{x:205,y:250}]}});
+  assert.equal(late.tick,t1);assert.equal(late.ack.unitIds.length,1);
+  // That save kept the clock: 1 s later on the reference clock (15 s) is 60 ticks on, with Red's purchase on the field.
+  f.skip(1000);
+  const on=await view(b);
+  assert.equal(on.tick,t1+60);assert.ok(on.units.some(u=>u.id===late.ack.unitIds[0]));
+  // Blue syncs on an instance 2 s fast (17 s): tick 240. The reference clock reports 240 until it reaches 17 s itself.
+  assert.equal((await view(b,2000)).tick,240);
+  for(const [ms,tick] of [[0,240],[1000,240],[1000,240],[1000,300]]){f.skip(ms);assert.equal((await view(a)).tick,tick);}
 });
 
 test("an online free-for-all requires three seats, accepts four and keeps a fifth friend out",async()=>{
