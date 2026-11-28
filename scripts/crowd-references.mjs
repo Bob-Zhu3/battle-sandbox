@@ -1,4 +1,4 @@
-// SHA-256 of each crowd fight's world at tick 152, used by bench:crowd.
+// SHA-256 of each crowd fight's world at tick 152, used by bench:crowd and check:engines.
 // A speedup must leave it unchanged; a rule change moves it. 93f1d7e, before the renderer
 // speedup, through 7484447 give the earlier pair. The Lancer charge in 1d285ed changed both fights.
 export const CROWD_REFERENCES = {
