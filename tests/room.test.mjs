@@ -384,6 +384,45 @@ test("a seat whose browser stops answering pings is reserved for its return, whi
   assert.equal(returned.seats.red.connected, true);
 });
 
+test("a tab that floods the room is cut off after its allowance, and its return can resend a full allowance", async t => {
+  const url = await serve(t);
+  const red = client(url);
+  const seat = await red.wait(e => e.type === "joined");
+  const blue = client(url);
+  await blue.wait(e => e.type === "joined");
+  await red.wait(e => e.type === "snapshot" && e.seats.blue.connected);
+  const seen = blue.messages.length;
+  const closed = once(red.socket, "close");
+  // 100 purchases, each undone. Every one served rebuilds the field and sends Blue a snapshot.
+  for (let id = 1; id <= 200; id += 2) {
+    red.send(id, 1, place(at(120)));
+    red.command(id + 1, 1, { type: "undo" });
+  }
+  const [code, reason] = await Promise.race([closed, delay(10_000, [0, "Still open after 10 seconds."], { ref: false })]);
+  assert.deepEqual([code, String(reason)], [1008, "Too many commands."]);
+  const served = red.messages.filter(e => "commandId" in e);
+  // The join spent one of the 40, and less than one more refills while the flood is served.
+  assert.ok(served.length >= 39 && served.length <= 41, served.length + " commands were served");
+  assert.deepEqual(served.filter(e => e.type === "error"), []);
+  const held = await blue.wait(e => e.type === "snapshot" && e.seats.red.reserved, seen);
+  const changes = blue.messages.slice(seen).filter(e => e.type === "snapshot" && !e.seats.red.reserved);
+  assert.equal(changes.length, served.length, "Blue received a snapshot only for the commands served");
+  assert.equal(held.world.units.length, served.length % 2);
+  assert.equal(blue.socket.readyState, WebSocket.OPEN);
+
+  // A reconnect resends its unconfirmed commands together. A full allowance of 40 is served.
+  const back = client(url, { resumeToken: seat.resumeToken });
+  await back.wait(e => e.type === "snapshot");
+  await delay(100); // The message spent on the join refills.
+  for (let id = 201; id <= 240; id += 2) {
+    back.send(id, 1, place(at(240)));
+    back.command(id + 1, 1, { type: "undo" });
+  }
+  await back.wait(e => e.commandId === 240);
+  assert.equal(back.messages.filter(e => e.type === "placement-ack" || e.type === "command-ack").length, 40);
+  assert.equal(back.socket.readyState, WebSocket.OPEN);
+});
+
 test("Blue misses a hit while disconnected, rejoins the live duel, and gets the same final result as Red", async t => {
   const url = await serve(t);
   const red = client(url);

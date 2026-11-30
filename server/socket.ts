@@ -10,6 +10,11 @@ import { Room, record } from "./room.ts";
 
 import { MATCHES, type MatchMode } from "../src/battlefield.ts";
 
+// Each tab may send 40 messages at once and 20 a second after that. A person sends a few a second,
+// and a reconnect resends its unconfirmed commands together. A flood is cut off before its
+// rebuilds and broadcasts slow the match for the other players.
+const BURST = 40, PER_SECOND = 20;
+
 export function attachRoom(server: Server, { rejoinGraceMs = 60_000, heartbeatMs = 10_000 } = {}) {
   const sockets = new WebSocketServer({noServer:true,maxPayload:16*1024});
   const matches = new Map<string,ReturnType<typeof createMatch>>();
@@ -109,9 +114,15 @@ function createMatch(mode: MatchMode, rejoinGraceMs: number, heartbeatMs: number
       socket.ping();
     }, heartbeatMs).unref();
     socket.on("pong", () => { answered = true; });
+    let allowance = BURST, refilled = performance.now();
     socket.on("error", () => socket.terminate());
     socket.on("message", (raw, binary) => {
       if (socket.readyState !== WebSocket.OPEN) return;
+      const now = performance.now();
+      allowance = Math.min(BURST, allowance + (now - refilled) * PER_SECOND / 1000);
+      refilled = now;
+      if (allowance < 1) { socket.close(1008, "Too many commands."); return; }
+      allowance--;
       if (binary) return error("Send a JSON room command.");
       let message: unknown;
       try { message = JSON.parse(raw.toString()); }
