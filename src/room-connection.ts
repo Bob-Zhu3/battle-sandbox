@@ -25,7 +25,7 @@ function stored(storageKey: string, team?: Team): TabSession {
 
 interface Wire extends EventTarget { readyState: number; send(data: string): void; close(code?: number, reason?: string): void }
 
-export function connectRoom(mode: MatchMode, callbacks: Callbacks) {
+export function connectRoom(mode: MatchMode, callbacks: Callbacks, { stallMs = 5000 } = {}) {
   const id = new URL(location.href).searchParams.get("match");
   const storageKey = (mode === "duel" ? "battle-room.session.v1" : "battle-ffa.session.v1") + (id ? "." + id : "");
   let session = stored(storageKey);
@@ -37,6 +37,10 @@ export function connectRoom(mode: MatchMode, callbacks: Callbacks) {
   let controlReceipts = false;
   let backoff = 350;
   let retryTimer: number | undefined;
+  // Whether the last snapshot showed a countdown or battle. The server then sends one every second or faster.
+  let live = false;
+  // When the current silence began: the last message, or the moment a reply became owed.
+  let silentSince = 0;
   const onlineConfig = document.querySelector<HTMLMetaElement>('meta[name="battle-online"]');
   const service = new URL(onlineConfig?.content || "/", location.origin);
   const url = new URL(MATCHES[mode].socket, service);
@@ -73,12 +77,23 @@ export function connectRoom(mode: MatchMode, callbacks: Callbacks) {
 
   function connect(client = hosted ? crypto.randomUUID() : "") {
     const current = socket = useHttp ? new OnlineWire(api,client) : new WebSocket(url);
-    let welcomed = false;
+    let welcomed = false, ended = false;
     const fallback = () => {
       if (stopped || current !== socket || welcomed || !hosted || useHttp) return;
       useHttp = true; connect(client); current.close();
     };
     const handshake = hosted && !useHttp ? window.setTimeout(fallback,2600) : undefined;
+    // A link can die without closing: a dropped Wi-Fi network or a host that went to sleep sends no
+    // close frame. While the server owes this tab a message (battle snapshots, or the reply to a sent
+    // command), that much silence means the link is gone, so reconnect and resend.
+    // The HTTPS transport times out each request instead.
+    const watchdog = useHttp ? undefined : window.setInterval(() => {
+      if (stopped) window.clearInterval(watchdog);
+      else if (online && (live || session.pending.length > 0) && performance.now() - silentSince > stallMs) {
+        current.close();
+        lost(1006);
+      }
+    }, stallMs / 5);
     seq = 0;
     controlReceipts = false;
     socket.addEventListener("open", () => {
@@ -88,7 +103,8 @@ export function connectRoom(mode: MatchMode, callbacks: Callbacks) {
       current.send(JSON.stringify({type:"join",...seat,...(hosted?{client}:{})}));
     });
     socket.addEventListener("message", (raw) => {
-      if (stopped || current !== socket) return;
+      if (stopped || current !== socket || ended) return;
+      silentSince = performance.now();
       const { data } = raw as MessageEvent<string>;
       const event = JSON.parse(data) as ServerMessage;
       switch (event.type) {
@@ -114,6 +130,7 @@ export function connectRoom(mode: MatchMode, callbacks: Callbacks) {
           callbacks.error(event.message);
           break;
         case "snapshot":
+          live = event.phase === "countdown" || event.phase === "running";
           if (data.includes('"wrestler"')) restoreUnitKinds(event.world);
           if (session.round !== event.round) {
             session = { ...session, round: event.round, nextId: 1, pending: [] };
@@ -132,9 +149,12 @@ export function connectRoom(mode: MatchMode, callbacks: Callbacks) {
           break;
       }
     });
-    socket.addEventListener("close", raw => {
-      const {code} = raw as CloseEvent;
+    socket.addEventListener("close", raw => lost((raw as CloseEvent).code));
+    function lost(code: number) {
+      if (ended) return;
+      ended = true;
       window.clearTimeout(handshake);
+      window.clearInterval(watchdog);
       if (current !== socket) return;
       online = false;
       if (stopped) return;
@@ -148,7 +168,7 @@ export function connectRoom(mode: MatchMode, callbacks: Callbacks) {
       callbacks.state("reconnecting");
       retryTimer = window.setTimeout(connect, backoff);
       backoff = Math.min(backoff * 2, 3000);
-    });
+    }
   }
 
   function send(action: RoomAction) {
@@ -156,6 +176,8 @@ export function connectRoom(mode: MatchMode, callbacks: Callbacks) {
     if ("positions" in action || controlReceipts) {
       // Save the command before sending it, so a reply lost with the connection can be retried.
       const entry = { round: session.round, commandId: session.nextId++, action } as ReceiptedCommand;
+      // Outside a battle nothing was owed until now, so an earlier quiet does not count.
+      if (!live && !session.pending.length) silentSince = performance.now();
       session.pending.push(entry);
       save();
       transmit(entry);

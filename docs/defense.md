@@ -28,6 +28,8 @@ With `--control` no receipt is ever saved. The first row still ends with IDs 1â€
 
 The [demo](../scripts/demo-crash.mjs) checks the local SQLite file and the IDs actually drawn in both browsers. Each browser's gold counter belongs to its own player, so Blue's counter stays at 120. The process being restarted runs the hosted match handler against a disposable local database. Ordinary local WebSocket rooms live in memory.
 
-## One question to practice
+## Questions to practice
 
 **If Blue presses Ready and the connection drops before the message arrives, what does the server remember?** Blue is still unready, because the server never saw the message. The browser saved the Ready with a command ID before sending it, the same way it saves purchases, and resends it after reconnecting. The server then applies it once and the countdown starts. If the server had applied it and only the reply was lost, the resend returns the stored receipt instead. `npm run demo:commands` drops Red's Ready before it reaches the server, and an Undo confirmation after the server applied it, then checks that both browsers agree on one countdown and on which squad remains.
+
+**If Red's Wi-Fi drops mid-battle and the connection never closes, what do the two players see?** Neither side gets a close event. Red's browser expects a snapshot at least once a second during a battle. After 5 seconds without one it shows Reconnecting and keeps trying to rejoin with its token. Once back, it resends any unconfirmed command. If Red never returns, Red's browser stops answering the local server's pings, which go out every 10 seconds. The server cuts the socket after a missed ping, and Blue sees Red's seat held for 60 seconds. `node --test tests/room-connection.test.mjs` runs the game's own client through a relay that goes silent mid-battle, and then one that loses a purchase's reply. `node --test --test-name-pattern="answering pings" tests/room.test.mjs` checks the server's side.
