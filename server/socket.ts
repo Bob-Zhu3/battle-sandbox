@@ -10,7 +10,7 @@ import { Room, record } from "./room.ts";
 
 import { MATCHES, type MatchMode } from "../src/battlefield.ts";
 
-export function attachRoom(server: Server, { rejoinGraceMs = 60_000 } = {}) {
+export function attachRoom(server: Server, { rejoinGraceMs = 60_000, heartbeatMs = 10_000 } = {}) {
   const sockets = new WebSocketServer({noServer:true,maxPayload:16*1024});
   const matches = new Map<string,ReturnType<typeof createMatch>>();
   function upgrade(req: IncomingMessage, socket: Duplex, head: Buffer) {
@@ -30,7 +30,7 @@ export function attachRoom(server: Server, { rejoinGraceMs = 60_000 } = {}) {
     sockets.handleUpgrade(req,socket,head,ws => {
       let match = matches.get(key);
       if (!match) {
-        match = createMatch(mode,rejoinGraceMs,() => matches.delete(key));
+        match = createMatch(mode,rejoinGraceMs,heartbeatMs,() => matches.delete(key));
         matches.set(key,match);
       }
       match.register(ws);
@@ -48,7 +48,7 @@ export function attachRoom(server: Server, { rejoinGraceMs = 60_000 } = {}) {
   return close;
 }
 
-function createMatch(mode: MatchMode, rejoinGraceMs: number, remove: () => void) {
+function createMatch(mode: MatchMode, rejoinGraceMs: number, heartbeatMs: number, remove: () => void) {
   const room = new Room(mode);
   const connections = new Set<WebSocket>();
   const players = new Map<WebSocket, Team>();
@@ -99,6 +99,16 @@ function createMatch(mode: MatchMode, rejoinGraceMs: number, remove: () => void)
     const error = (message: string) => send({ type: "error", message });
     let team: Team | undefined;
     let lastSeq = 0;
+    // A browser that vanishes without closing (a laptop that went to sleep, a dropped Wi-Fi link)
+    // leaves its socket open and its seat marked as connected. Browsers answer pings on their own,
+    // so a socket that has not answered one ping by the next is cut, which starts the reservation.
+    let answered = true;
+    const heartbeat = setInterval(() => {
+      if (!answered) { socket.terminate(); return; }
+      answered = false;
+      socket.ping();
+    }, heartbeatMs).unref();
+    socket.on("pong", () => { answered = true; });
     socket.on("error", () => socket.terminate());
     socket.on("message", (raw, binary) => {
       if (socket.readyState !== WebSocket.OPEN) return;
@@ -143,6 +153,7 @@ function createMatch(mode: MatchMode, rejoinGraceMs: number, remove: () => void)
     });
     socket.on("close", code => {
       clearTimeout(joinDeadline);
+      clearInterval(heartbeat);
       connections.delete(socket);
       if (!team || !players.delete(socket)) {
         if (!connections.size && !expiry.size) { stopClock(); remove(); }

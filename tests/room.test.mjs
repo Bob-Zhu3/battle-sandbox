@@ -207,8 +207,8 @@ async function serve(t, options) {
   return "ws://127.0.0.1:" + server.address().port + ROOM_SOCKET;
 }
 
-function client(url, { resumeToken, drop } = {}) {
-  const socket = new WebSocket(url);
+function client(url, { resumeToken, drop, answersPings = true } = {}) {
+  const socket = new WebSocket(url, { autoPong: answersPings });
   const messages = [];
   socket.on("open", () => socket.send(JSON.stringify({ type: "join", resumeToken })));
   socket.on("message", raw => {
@@ -360,6 +360,28 @@ test("a superseded connection cannot release a seat, and expiry invalidates its 
   const joined = await fresh.wait(e => e.type === "joined");
   assert.equal(joined.team, "red");
   assert.notEqual(joined.resumeToken, seat.resumeToken);
+});
+
+test("a seat whose browser stops answering pings is reserved for its return, while a tab that answers keeps its seat", async t => {
+  const url = await serve(t, { heartbeatMs: 150 });
+  const red = client(url);
+  await red.wait(e => e.type === "joined");
+  // A socket that stays open but answers nothing stands in for a laptop that went to sleep.
+  const start = performance.now();
+  const blue = client(url, { answersPings: false });
+  const seat = await blue.wait(e => e.type === "joined");
+  const closed = once(blue.socket, "close");
+  const held = await red.wait(e => e.type === "snapshot" && e.seats.blue.reserved);
+  // The first ping goes out 150 ms after Blue connects. Missing it is noticed at the second, 300 ms in.
+  assert.ok(performance.now() - start >= 225, "a socket gets a full interval to answer");
+  assert.deepEqual(held.seats, { red: { connected: true, reserved: false, ready: false }, blue: { connected: false, reserved: true, ready: false } });
+  assert.equal((await closed)[0], 1006, "the server cut the socket without a closing handshake");
+  await delay(600);
+  assert.equal(red.socket.readyState, WebSocket.OPEN, "Red answered four more pings and kept its seat");
+  const back = client(url, { resumeToken: seat.resumeToken });
+  assert.deepEqual(await back.wait(e => e.type === "joined"), seat);
+  const returned = await red.wait(e => e.type === "snapshot" && e.seats.blue.connected);
+  assert.equal(returned.seats.red.connected, true);
 });
 
 test("Blue misses a hit while disconnected, rejoins the live duel, and gets the same final result as Red", async t => {
