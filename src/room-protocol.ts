@@ -33,6 +33,8 @@ export interface Snapshot {
   gold: Partial<Record<Team, number>>;
   world: World;
   outcome: Outcome | null;
+  // The leaderboard: battles each seated player has won in this match. Match services older than it omit it.
+  wins?: Partial<Record<Team, number>>;
 }
 export interface PlacementMessage { round: number; commandId: number; action: PurchaseCommand }
 // Ready, Undo and Clear share the purchases' per-round command IDs, so a resent one returns its receipt.

@@ -24,7 +24,7 @@ Three parts hold the project's own decisions. Each has checks whose expected res
 | Component | What it decides | Main files | Checked by |
 | --- | --- | --- | --- |
 | Combat engine | Movement, targeting and damage on a fixed 60-tick clock. Distance ties break by stable ID and all damage on a tick lands together, so the same placements always produce the same battle. | [src/simulation.ts](src/simulation.ts), [src/units.ts](src/units.ts) | [tests/duel.test.mjs](tests/duel.test.mjs): two 40 HP Warriors in reach trade 10-damage hits on ticks 1, 31, 61 and 91 and fall on the same tick. |
-| Match server | Territory and gold checks, troop IDs, seats held for 60 seconds after a disconnect, and receipts for purchases, Ready, Undo and Clear. The hosted service saves the world, seats and receipts in one version-checked write. | [server/room.ts](server/room.ts), [server/online-match.ts](server/online-match.ts), [server/match-database.ts](server/match-database.ts), [server/socket.ts](server/socket.ts) | `npm run demo:crash`, [tests/online-match.test.mjs](tests/online-match.test.mjs), [tests/room.test.mjs](tests/room.test.mjs) |
+| Match server | Territory and gold checks, troop IDs, seats held for 60 seconds after a disconnect, receipts for purchases, Ready, Undo and Clear, and the match's leaderboard of battles won. The hosted service saves the world, seats, receipts and leaderboard in one version-checked write. | [server/room.ts](server/room.ts), [server/online-match.ts](server/online-match.ts), [server/match-database.ts](server/match-database.ts), [server/socket.ts](server/socket.ts) | `npm run demo:crash`, [tests/online-match.test.mjs](tests/online-match.test.mjs), [tests/room.test.mjs](tests/room.test.mjs) |
 | Reconnecting client | Saves each purchase, Ready, Undo and Clear in browser storage before sending it, resends the unconfirmed ones after reconnecting, reclaims the seat with its token, and switches from WebSockets to HTTPS when the hosted socket doesn't open. | [src/room-connection.ts](src/room-connection.ts), [src/online-wire.ts](src/online-wire.ts) | `npm run demo:retry`, `npm run demo:commands`, `npm run demo:reconnect`, `npm run check:invites` |
 
 The 44 troops and buildings, 10 spells, artwork and sound are game content built on the engine, not separate components. [docs/gameplay.md](docs/gameplay.md) describes them.
@@ -48,7 +48,7 @@ Expected values are worked out by hand rather than read back from the code under
 
 | Command | What it demonstrates |
 | --- | --- |
-| `npm test` | Fixed-tick combat, troop interactions, towers, spells, returning to a full-roster fight, brush spacing, spending and two real WebSocket clients |
+| `npm test` | Fixed-tick combat, troop interactions, towers, spells, returning to a full-roster fight, brush spacing, spending, the leaderboard and two real WebSocket clients |
 | `npm run typecheck` | Strict TypeScript across the game and the server |
 | `npm run demo:crash` | Kill and restart the server at both sides of a purchase save and verify both windows and the recovered database |
 | `npm run demo:crash -- --control` | Repeat both crashes against a server that keeps no receipts. The crash after the save then buys a second squad: Warriors 1–10 and 0 gold. The run fails if that double charge does not appear |
@@ -57,7 +57,7 @@ Expected values are worked out by hand rather than read back from the code under
 | `npm run demo:reconnect` | Disconnect Blue after the first hit, catch up to the live fight and verify both browsers agree through the fall of a base |
 | `npm run demo:room -- --headed` | Two browser windows drawing at the same time, then recruiting during a base battle |
 | `npm run check:invites` | Create two independent duels, share an invite between desktop and phone-sized browsers, reconnect during combat, and start a three-player free-for-all. Pass a running site's URL to exercise the deployed game, and add `--http --duel-only` to exercise the HTTPS fallback. |
-| `npm run check:modes` | All 54 portraits, touch scrolling, recorded battle voices, live spell purchases, desktop and phone reconnects after a spell or reflected bolt, and complete three- and four-player matches with rematches |
+| `npm run check:modes` | All 54 portraits, touch scrolling, recorded battle voices, live spell purchases, desktop and phone reconnects after a spell or reflected bolt, and complete three- and four-player matches with their leaderboards and rematches |
 | `npm run bench:crowd` | Repeat the same 80- and 200-troop fights, report browser frame intervals and simulation times, and fail if the world at tick 152 differs from the reference |
 | `npm run check:engines` | Replay both benchmark fights in V8 and in macOS's JavaScriptCore shell (Safari's engine). Fail unless every tick's world is identical, and on a mismatch name the first tick, field and Math call that differ |
 
@@ -96,6 +96,12 @@ The crash database runs SQLite in WAL mode with `synchronous=FULL` and `fullfsyn
 - **Commit.** [bf314bd](https://github.com/Bob-Zhu3/battle-sandbox/commit/bf314bd).
 - **Check.** [tests/online-match.test.mjs](tests/online-match.test.mjs) sends two players' purchases at the same moment and fails unless the version check turns one save away. A control test runs the same race against a store whose save accepts any newer version (`AND version>=?`). Neither save is turned away and both players are told they bought, yet only one purchase is left on the field, and an ID acknowledged to the other player now belongs to an enemy troop. Making that edit in [server/match-database.ts](server/match-database.ts) itself fails the race test and the control's guard. The same file also opens a new store for every request, disconnects both players mid-battle for 24 seconds, and expects both returning players to see the same finished battle: Red wins and Blue's base is at 0 HP. A further test sends requests on clocks 2 seconds slow and 2 seconds fast: the slow instance pauses the saved battle instead of rewinding it.
 
+### 3. Count a win in the same save as the battle that decided it
+
+- **Choice.** The leaderboard ranks the players seated in a match by battles won. Each room keeps those counts in its snapshot and adds a win on the tick the battle ends, so the hosted service saves the win in the same version-checked write as that tick. A request that replays the final tick starts from its checkpoint's count. If its save loses the race, it discards the replay and reloads the saved count.
+- **Alternative.** Keep the leaderboard in its own table and add a win whenever a request sees a battle end. Two instances replaying the same final tick would each add one, and a crash between the two writes would count the battle again when the next request replayed its end.
+- **Check.** [tests/online-match.test.mjs](tests/online-match.test.mjs) ends a hosted battle inside two concurrent requests. Both replay the final tick and try to save the ended battle, the version check lets one in, and the leaderboard shows one win, also to a returning tab and after the rematch. [tests/room.test.mjs](tests/room.test.mjs) checks that a finished battle ignores later ticks, a checkpoint keeps the count, a rematch adds to it, and a seat that changes hands starts at zero. `npm run check:modes` and `npm run demo:reconnect` read the leaderboard drawn in every window.
+
 ## Debugging story: crowded fights fell to 7 frames per second
 
 - **Symptom.** In the benchmark's mirrored armies, the 80-troop fight ran at 17.0 frames/s and the 200-troop fight at 7.1, with 95th-percentile frame intervals of 79 ms and 196 ms.
@@ -111,6 +117,7 @@ The crash database runs SQLite in WAL mode with `synchronous=FULL` and `fullfsyn
 - **Large crowds still stutter.** At 200 troops, roughly a third of frame intervals exceed 25 ms.
 - **A killed process is not a power loss.** `npm run demo:crash` kills the server with SIGKILL, so every write it made is still in the operating system's cache. It tests the two commit boundaries and the retry, not a torn write or a power cut. The crash database sets `synchronous=FULL` and `fullfsync=ON`, but nothing here cuts power. The hosted service relies on D1's durability instead.
 - **Clock skew can show a player a tick that a later save contradicts.** Game time comes from the clock of whichever instance handles a request. The saved match never moves backward, but a request that advances fewer than 45 ticks with no change does not save. A request on an instance whose clock is behind then replays from the older checkpoint and reports an earlier tick. In a local probe, an instance 100 ms behind reported tick 84 after the client had been shown 90. A purchase on that instance lands at the earlier tick. Seat deadlines also use each instance's own clock.
+- **The leaderboard covers one match.** It ranks the seated players by battles won since they took their seats. It has no player names and is not kept across matches. A seat's count clears when its player leaves or the reservation expires, and an army that wins after its player left credits nobody. Like the resent controls, it appears on the live site only after the hosted match service is redeployed.
 
 ## How it works
 
@@ -120,7 +127,7 @@ The browser playground and Node match server share a deterministic 60-tick simul
 
 ### Matches
 
-The server validates territory and funds, assigns IDs and sends snapshots of the same 960 × 360 arena to every browser. The local Node server broadcasts over WebSockets. The hosted game also supports HTTPS when a network blocks the socket connection. The invite identifies the field. Each browser stores its own separate seat token for that match.
+The server validates territory and funds, assigns IDs and sends snapshots of the same 960 × 360 arena to every browser. The local Node server broadcasts over WebSockets. The hosted game also supports HTTPS when a network blocks the socket connection. The invite identifies the field. Each browser stores its own separate seat token for that match. When a battle ends, the result banner's leaderboard ranks the seated players by battles won in the match. A rematch keeps the counts.
 
 GitHub Pages serves the game, artwork, and sound. The separate match server saves the world, seat reservations and command receipts together in a database. Each update checks the previous version before committing, so purchases from two players can land together. When a match wakes, the shared simulation advances by the elapsed number of ticks. Expired room records are reclaimed as new matches are created. Run `npm run build:site` to build the match server and its database migration. When changing shared rules or the multiplayer protocol, deploy that server with the matching client release.
 

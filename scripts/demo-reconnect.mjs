@@ -131,6 +131,7 @@ export async function runBattleReconnect({ openPlayer, move, capture }) {
   assert.deepEqual(returned.frames, shared);
   const end = shared.at(-1);
   assert.deepEqual([end.round, end.phase, end.outcome], [deployed.round, "finished", "red"]);
+  assert.deepEqual(end.wins, { red: 1, blue: 0 });
   assert.deepEqual(end.world.units.map(u => u.id), [1, 2, 3, 4, 5, 6, 7]);
   assert.deepEqual(end.world.bases.map(b => b.hp), [160, 0]);
   checkHealth(end, 0);
@@ -140,6 +141,7 @@ export async function runBattleReconnect({ openPlayer, move, capture }) {
       paints: window.battleLabels, team: document.querySelector(".game").dataset.team,
       labels: window.arenaLabels, hp: ["red","blue"].map(side => Number(document.getElementById(side + "-hp").textContent)),
       result: document.getElementById("result-title").textContent, detail: document.getElementById("result-detail").textContent,
+      leaderboard: [...document.querySelectorAll("#leaderboard li")].map(row => row.textContent),
     }));
     // Compare the labels each canvas drew at every shared tick, including death.
     const byTick = new Map([firstHit, ...shared].map(frame => [frame.world.tick, frame]));
@@ -148,7 +150,9 @@ export async function runBattleReconnect({ openPlayer, move, capture }) {
     }
     assert.deepEqual(view, { team: player.team, labels: end.world.units.map(u => "#" + u.id + " · " + u.hp + " HP"),
       hp: ["red", "blue"].map(side => end.world.units.filter(u => u.team === side).reduce((sum, u) => sum + u.hp, 0)),
-      result: "Red wins", detail: "Battle ended on tick " + end.world.tick + "." });
+      result: "Red wins", detail: "Battle ended on tick " + end.world.tick + ".",
+      // Blue's window has reconnected, yet both rank the same single win.
+      leaderboard: ["1 Red" + (player.team === "red" ? " (you)" : "") + " 1 win", "2 Blue" + (player.team === "blue" ? " (you)" : "") + " 0 wins"] });
     assert.equal(Number(await player.page.locator("#gold-balance").textContent()), end.gold[player.team]);
     assert.ok(await player.page.evaluate(() => {
       const top = document.getElementById("result").getBoundingClientRect().top;

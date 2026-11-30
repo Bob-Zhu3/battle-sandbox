@@ -48,7 +48,7 @@
 .result { transform: translateX(-50%); background: var(--gold); }
 .result strong, .countdown strong { font-family: var(--pixel-type); font-style: normal; font-weight: 400; }
 .countdown { transform: translate(-50%,-50%); }
-.game[data-team] #scenario-name::before, .swatch, .swatch[aria-pressed="true"], .coin { border-radius: 0; }
+.game[data-team] #scenario-name::before, .swatch, .swatch[aria-pressed="true"], .coin, .leaderboard i { border-radius: 0; }
 .swatch { box-shadow: inset 2px 2px #ffffff60, inset -2px -2px #2423394d, 0 2px var(--ink); }
 .coin { transform: none; border: 2px solid #84434e; background: #ffc660; box-shadow: inset 2px 0 #fff2c4,2px 0 #bd7746; }
 .tool:disabled, .play:disabled { background: #eceaf0; color: #777887; border-color: #9694a0; box-shadow: 0 2px #9694a0; }

@@ -35,6 +35,9 @@ export class Room {
   readonly gold: Partial<Record<Team, number>> = {};
   world = createBattle([]);
   outcome: Outcome | null = null;
+  // Battles each seated player has won in this match. The snapshot carries it, so a hosted match
+  // saves a win in the same version-checked write as the tick that decided it.
+  readonly wins: Partial<Record<Team, number>> = {};
   private players: Partial<Record<Team, Player>> = {};
   private strokes: Stroke[] = [];
   private nextId = 1;
@@ -45,6 +48,7 @@ export class Room {
     for (const team of this.sides) {
       this.seats[team] = { connected: false, reserved: false, ready: false };
       this.gold[team] = STARTING_GOLD;
+      this.wins[team] = 0;
     }
   }
 
@@ -80,6 +84,8 @@ export class Room {
 
   leave(team: Team) {
     delete this.players[team];
+    // The wins belong to the player, so whoever takes the seat next starts at zero.
+    this.wins[team] = 0;
     this.seats[team]!.connected = this.seats[team]!.reserved = false;
     const occupied = this.sides.some(side => this.players[side]);
     // Once combat starts, a departing player leaves their base and army on the field.
@@ -263,7 +269,13 @@ export class Room {
       paid = true;
     }
     this.outcome = battleOutcome(this.world);
-    if (this.outcome !== null) this.phase = "finished";
+    if (this.outcome !== null) {
+      this.phase = "finished";
+      // Counted on the one tick the battle ends. A request that replays this tick starts from its
+      // checkpoint's count, so a retry or a losing concurrent request cannot add the win again.
+      // An army whose player has left can still win, but nobody holds the seat to credit.
+      if (this.outcome !== "draw" && this.players[this.outcome]) this.wins[this.outcome]!++;
+    }
     return paid || this.outcome !== null;
   }
 
@@ -289,6 +301,8 @@ export class Room {
     restoreUnitKinds(world);
     Object.assign(room.seats,state.seats);
     Object.assign(room.gold,state.gold);
+    // A checkpoint saved before the leaderboard has no wins, so its players start at zero.
+    Object.assign(room.wins,state.wins);
     room.world = new Battle(world.tick,world.units,world.arrows,world.bases,world.spells,world.effects,
       floorAfterCast(world.marks,undefined,world.tick));
     for (const player of saved.players) room.players[player.team] = {token:player.token,receipts:new Map(player.receipts)};
@@ -298,6 +312,6 @@ export class Room {
   snapshot(revision: number): Snapshot {
     const seats: Snapshot["seats"] = {};
     for (const team of this.sides) seats[team] = { ...this.seats[team]! };
-    return { type: "snapshot", mode: this.mode, countdown: Math.ceil(this.countdownTicks / TICKS_PER_SECOND), round: this.round, revision, phase: this.phase, seats, gold: { ...this.gold }, world: this.world, outcome: this.outcome };
+    return { type: "snapshot", mode: this.mode, countdown: Math.ceil(this.countdownTicks / TICKS_PER_SECOND), round: this.round, revision, phase: this.phase, seats, gold: { ...this.gold }, world: this.world, outcome: this.outcome, wins: { ...this.wins } };
   }
 }

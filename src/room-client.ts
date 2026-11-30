@@ -21,6 +21,8 @@ const instructions = guide.querySelector("p")!;
 const hint = element("deploy-hint");
 const play = element<HTMLButtonElement>("play"), undo = element<HTMLButtonElement>("undo"), clear = element<HTMLButtonElement>("clear");
 const state = element("match-state"), scenario = element("scenario-name"), result = element("result");
+const leaderboard = element<HTMLOListElement>("leaderboard");
+let standings = "";
 const empty: World = { tick: 0, units: [], arrows: [] };
 const showIds = new URLSearchParams(location.search).get("ids") === "1";
 let latest: Snapshot | undefined, team: Team | undefined;
@@ -67,6 +69,29 @@ function problem(points: readonly ArenaPoint[], kind: RecruitKind) {
   if (kind !== "miner" && !points.every(point => inCamp(mode, team!, point.x, point.y))) return "Keep the whole stroke in your " + campFor(mode, team).label + ".";
   const price = points.length * UNIT_DEFINITIONS[kind].cost, balance = latest.gold[team] ?? 0;
   return price > balance ? "This stroke costs " + price + " gold. You have " + balance + "." : "";
+}
+
+// Ranks the seated players by battles won in this match. Tied players share a place.
+function showLeaderboard(snap: Snapshot, roster: readonly Team[]) {
+  const wins = snap.wins;
+  leaderboard.hidden = !wins || !roster.length;
+  if (!wins) return;
+  const count = (side: Team) => wins[side] ?? 0;
+  const ranked = [...roster].sort((a, b) => count(b) - count(a));
+  // The result banner is a live region, so rebuild the rows only when the standings change.
+  const next = ranked.map(side => side + count(side)).join() + "/" + team;
+  if (next === standings) return;
+  standings = next;
+  leaderboard.replaceChildren(...ranked.map(side => {
+    const row = document.createElement("li"), place = document.createElement("em");
+    const swatch = document.createElement("i"), total = document.createElement("b");
+    place.textContent = String(1 + ranked.filter(other => count(other) > count(side)).length);
+    swatch.style.setProperty("--dye", ARMIES[side].hem);
+    total.textContent = count(side) + (count(side) === 1 ? " win" : " wins");
+    // The spaces keep the row readable as text. A grid ignores spaces between its items.
+    row.append(place, " ", swatch, ARMIES[side].name + (side === team ? " (you)" : ""), " ", total);
+    return row;
+  }));
 }
 
 function updateInterface() {
@@ -125,6 +150,7 @@ function updateInterface() {
   if (!result.hidden && snap?.outcome) {
     element("result-title").textContent = snap.outcome === "draw" ? "Draw" : ARMIES[snap.outcome].name + " wins";
     element("result-detail").textContent = "Battle ended on tick " + snap.world.tick + ".";
+    showLeaderboard(snap, roster);
   }
 }
 

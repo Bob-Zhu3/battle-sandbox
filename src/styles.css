@@ -69,6 +69,12 @@ button:disabled { cursor: default; }
 .result { top: calc(100% + 26px); transform: translateX(-50%) rotate(-3deg); padding: 9px 24px 11px; background: var(--gold); border: 2px solid var(--ink); box-shadow: 3px 4px 0 var(--ink); border-radius: 2px 7px 3px 5px; white-space: nowrap; }
 .result strong { display: block; font: italic 900 clamp(2rem, 3.55vw, 3.25rem)/.95 var(--display); text-transform: uppercase; }
 .result span { display: block; margin-top: 3px; font-size: .88rem; }
+.leaderboard { display: grid; gap: 4px; margin: 9px 0 0; padding: 8px 0 0; border-top: 2px solid var(--ink); list-style: none; text-align: left; font-size: .88rem; }
+.leaderboard::before { content: "Leaderboard"; content: "Leaderboard" / ""; font-size: .72rem; letter-spacing: .08em; text-transform: uppercase; }
+.leaderboard li { display: grid; grid-template-columns: 1.1em .8em 1fr auto; align-items: center; column-gap: 7px; }
+.leaderboard em { font-style: normal; font-variant-numeric: tabular-nums; }
+.leaderboard i { width: .8em; height: .8em; border: 1px solid var(--ink); border-radius: 50%; background: var(--dye); }
+.leaderboard b { margin-left: 18px; font-weight: inherit; font-variant-numeric: tabular-nums; }
 
 .team-tools { display: flex; align-items: center; gap: 5px; margin-right: 3px; }
 .swatch { display: grid; place-items: center; width: 27px; height: 31px; padding: 0; border: 2px solid var(--ink); background: var(--dye); border-radius: 9px 7px 9px 6px; box-shadow: 0 2px var(--ink); }

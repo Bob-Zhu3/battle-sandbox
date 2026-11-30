@@ -931,11 +931,20 @@ async function match(url,size) {
     assert.equal(end.phase,"finished");
     assert.ok([...expected,"draw"].includes(end.outcome));
     assert.ok(end.world.bases.filter(b=>b.hp>0).length<=1);
+    // The first battle of the match gives its winner, if any, the only win on the leaderboard.
+    const wins=Object.fromEntries(TEAMS.map(team=>[team,team===end.outcome?1:0]));
+    assert.deepEqual(end.wins,wins);
+    const ranked=[...expected].sort((x,y)=>wins[y]-wins[x]);
+    const place=team=>1+expected.filter(other=>wins[other]>wins[team]).length;
+    await picture(first.page,"ffa-"+size+"-result-wide");
+    await picture(players.at(-1).page,"ffa-"+size+"-result");
     for (const player of players) {
       assert.deepEqual(player.frames.at(-1),end);
       assert.deepEqual(end.world.units.slice(0,size*2).map(u=>u.id),deploy.world.units.map(u=>u.id));
       assert.equal(end.world.units.length, size*2+5);
       const side=player.joins[0].team, base=end.world.bases.find(b=>b.team===side);
+      assert.deepEqual(await player.page.locator("#leaderboard li").allTextContents(), ranked.map(team=>
+        place(team)+" "+team[0].toUpperCase()+team.slice(1)+(team===side?" (you)":"")+" "+wins[team]+(wins[team]===1?" win":" wins")));
       const passive=Math.floor((base.hp>0 ? end.world.tick : base.lastHitTick-1)/60)*4;
       const bounties=end.world.units.filter(u=>u.killedBy===side).reduce((sum,u)=>sum+(u.kind==="warrior"?6:4),0);
       assert.equal(end.gold[side],100+passive+bounties-(player===buyer?60:0));
@@ -945,6 +954,7 @@ async function match(url,size) {
     await Promise.all(players.map(p=>p.page.waitForFunction(()=>document.querySelector("#gold-balance").textContent==="120" &&
       document.querySelector("#arena").dataset.deploying==="true")));
     assert.ok(players.every(p=>p.frames.at(-1).world.units.length===0));
+    for (const player of players) assert.deepEqual(player.frames.at(-1).wins,wins,"The rematch keeps the leaderboard");
     console.log(size+"-player FFA: equal 120 gold, same units, winner "+end.outcome+" at tick "+end.world.tick+", all purses reset.");
   } finally { await Promise.all(players.map(p=>p.page.context().close())); }
 }

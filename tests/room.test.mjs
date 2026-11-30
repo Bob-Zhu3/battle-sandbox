@@ -111,6 +111,60 @@ test("a resent Undo or Ready returns its receipt instead of acting twice, even f
   assert.deepEqual(restored.place("blue", 2, 3, place(at(700))), { ack: { type: "placement-ack", round: 2, commandId: 3, unitIds: [5] }, fresh: true });
 });
 
+test("the leaderboard counts each won battle once, survives a checkpoint and clears a seat that changes hands", () => {
+  const room = new Room();
+  room.join();
+  room.join();
+  assert.deepEqual(room.snapshot(0).wins, { red: 0, blue: 0 });
+  const until = phase => {
+    for (let ticks = 0; room.phase !== phase; ticks++) {
+      assert.ok(ticks < 30_000, "The room never reached " + phase);
+      room.advance();
+    }
+  };
+  // Red's two Warriors beat Blue's one and then take Blue's base, as in the WebSocket duel below.
+  const deploy = () => {
+    assert.ok(room.place("red", room.round, 1, place(at(460, 168), at(460, 192))).ack);
+    assert.ok(room.place("blue", room.round, 1, place(at(500))).ack);
+    assert.equal(room.control("red", { type: "ready" }), undefined);
+    assert.equal(room.control("blue", { type: "ready" }), undefined);
+  };
+  deploy();
+  until("finished");
+  assert.equal(room.outcome, "red");
+  assert.deepEqual(room.snapshot(1).wins, { red: 1, blue: 0 });
+  // A finished battle ignores later ticks, so its win cannot be added again.
+  for (let i = 0; i < 120; i++) room.advance();
+  assert.deepEqual(room.wins, { red: 1, blue: 0 });
+
+  // A restored checkpoint keeps the count. One saved before the leaderboard existed starts at zero.
+  const saved = JSON.parse(JSON.stringify(room.checkpoint(1)));
+  assert.deepEqual(Room.restore(saved).snapshot(1).wins, { red: 1, blue: 0 });
+  delete saved.state.wins;
+  assert.deepEqual(Room.restore(saved).snapshot(1).wins, { red: 0, blue: 0 });
+
+  // A rematch adds to the same count.
+  assert.equal(room.control("blue", { type: "new-round" }), undefined);
+  assert.deepEqual(room.snapshot(2).wins, { red: 1, blue: 0 });
+  deploy();
+  until("finished");
+  assert.deepEqual(room.wins, { red: 2, blue: 0 });
+
+  // Red leaves mid-battle. Its army still wins, but the seat is empty, so nobody is credited.
+  room.control("red", { type: "new-round" });
+  deploy();
+  until("running");
+  room.leave("red");
+  assert.deepEqual(room.wins, { red: 0, blue: 0 });
+  until("finished");
+  assert.equal(room.outcome, "red");
+  assert.deepEqual(room.wins, { red: 0, blue: 0 });
+  // The next player in Red's seat starts at zero.
+  room.control("blue", { type: "new-round" });
+  assert.equal(room.join().team, "red");
+  assert.deepEqual(room.snapshot(3).wins, { red: 0, blue: 0 });
+});
+
 test("a fresh tab reclaims its remembered team only when that player is disconnected", () => {
   const room = new Room();
   const red = room.join();
@@ -391,6 +445,7 @@ test("two WebSockets receive the same deployment, authoritative battle ticks and
   assert.deepEqual(endA, endB);
   assert.equal(endA.outcome, "red");
   assert.equal(endA.world.bases[1].hp, 0);
+  assert.deepEqual(endA.wins, { red: 1, blue: 0 });
 
   const frames = red.messages.filter(e => e.type === "snapshot" && e.phase !== "deploy");
   assert.ok(frames.length > 10);
@@ -405,8 +460,10 @@ test("two WebSockets receive the same deployment, authoritative battle ticks and
   const next = await blue.wait(e => e.type === "snapshot" && e.round === round + 1);
   assert.deepEqual(next.world, { tick: 0, units: [], arrows: [], bases: a.world.bases });
   assert.deepEqual(next.gold, connected.gold);
+  assert.deepEqual(next.wins, { red: 1, blue: 0 });
   blue.send(3, round, { type: "ready" });
   await blue.wait(e => e.type === "error" && e.message.includes("round has ended"));
   blue.socket.close(CLOSE.leave, "Left room");
-  await red.wait(e => e.type === "snapshot" && e.round === round + 2 && !e.seats.blue.connected);
+  const alone = await red.wait(e => e.type === "snapshot" && e.round === round + 2 && !e.seats.blue.connected);
+  assert.deepEqual(alone.wins, { red: 1, blue: 0 });
 });

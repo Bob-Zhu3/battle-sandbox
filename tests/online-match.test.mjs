@@ -28,7 +28,8 @@ function field(rewrite) {
   const db = rewrite ? {prepare:sql=>binding.prepare(rewrite(sql))} : binding;
   let now=10_000;
   // Saves the database turned away. A race test reads this to prove its requests really collided.
-  const saves={rejected:0};
+  // finished lists every attempt to save an ended battle, with the leaderboard it carried.
+  const saves={rejected:0,finished:[]};
   return {
     skip(ms){now+=ms;}, db, saves,
     // skew offsets this request's clock, as on another instance whose clock runs fast or slow.
@@ -36,7 +37,12 @@ function field(rewrite) {
       // A new store on every request also exercises reconnect after a process restart.
       for(let i=0;i<42;i++){
         const store=matchDatabase(db);
-        const counted={read:store.read,async save(...args){const ok=await store.save(...args);if(!ok)saves.rejected++;return ok;}};
+        const counted={read:store.read,async save(...args){
+          const ok=await store.save(...args),{state}=JSON.parse(args[2]).room;
+          if(!ok)saves.rejected++;
+          if(state.phase==="finished")saves.finished.push({ok,wins:state.wins});
+          return ok;
+        }};
         const reply=await exchange(counted,mode,id,input,()=>now+skew);
         if(!reply.retry)return reply;
       }
@@ -117,6 +123,37 @@ test("a hosted battle advances with all browsers away and both returning players
   const second=snapshot(await req(sync(bb))),first=snapshot(await req(sync(aa)));
   assert.deepEqual(first,second);assert.equal(first.phase,"finished");assert.equal(first.outcome,"red");
   assert.ok(first.world.tick>contact.world.tick);assert.equal(first.world.bases[1].hp,0);
+});
+
+test("a battle that ends inside two concurrent requests adds one win to the hosted leaderboard",async()=>{
+  const f=field(),a=crypto.randomUUID(),b=crypto.randomUUID(),id="88888888888888888888";
+  const req=input=>f.request("duel",id,input);
+  const seat=(await req(hello(a))).events[0];await req(hello(b));
+  const rush=put(430,160);
+  rush.action.positions=Array.from({length:8},(_,i)=>({x:430,y:100+i*18}));
+  await req(sync(a,rush));await req(sync(b,put(520)));await req(sync(a,ready));await req(sync(b,ready));
+  // Both players sync at the same moments, so every second two requests replay from one saved version.
+  let replies,seen=0;
+  for(let second=0;second<60;second++){
+    f.skip(1000);seen=f.saves.finished.length;
+    replies=await Promise.all([req(sync(a)),req(sync(b))]);
+    if(snapshot(replies[0]).phase==="finished")break;
+  }
+  const [red,blue]=replies.map(snapshot);
+  assert.equal(red.phase,"finished");assert.equal(red.outcome,"red");assert.deepEqual(blue,red);
+  // Each request ended the battle in its own replay and counted the win from the same saved count.
+  // A counter kept outside the match row and bumped whenever a request saw the end would now read 2.
+  const ending=f.saves.finished.slice(seen);
+  assert.equal(ending.length,2,"Both requests must replay the last tick and try to save the ended battle");
+  assert.deepEqual(ending.map(save=>save.ok).sort(),[false,true],"The version check must let exactly one save in");
+  assert.ok(ending.every(save=>save.wins.red===1&&save.wins.blue===0));
+  assert.deepEqual(red.wins,{red:1,blue:0});
+  // A returning tab and the rematch both read the count back from the saved match.
+  await req({op:"disconnect",client:a});
+  const fresh=crypto.randomUUID(),back=await req(hello(fresh,seat.resumeToken));
+  assert.equal(back.events[0].team,"red");assert.deepEqual(snapshot(back).wins,{red:1,blue:0});
+  const rematch=snapshot(await req(sync(fresh,{round:1,commandId:2,action:{type:"new-round"}})));
+  assert.equal(rematch.round,2);assert.equal(rematch.phase,"deploy");assert.deepEqual(rematch.wins,{red:1,blue:0});
 });
 
 test("an instance with a slow clock pauses a hosted battle instead of rewinding it, and the reference clock never reports less than a fast one did",async()=>{
