@@ -1,14 +1,23 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { existsSync } from "node:fs";
+import { mkdir } from "node:fs/promises";
+import { join, resolve } from "node:path";
+import { createInterface } from "node:readline/promises";
+import { parseArgs } from "node:util";
 import { chromium } from "playwright";
 import { createGameServer } from "../server/http.ts";
 
-const headless=process.argv.includes("--headless");
+const {values}=parseArgs({options:{headless:{type:"boolean",default:false},output:{type:"string"}}});
+const headless=values.headless;
+const output=values.output && resolve(values.output);
+if(output)await mkdir(output,{recursive:true});
 const {http,closeRoom}=createGameServer();
 http.listen(0,"127.0.0.1"); await once(http,"listening");
 const home="http://127.0.0.1:"+http.address().port+"/";
-const browser=await chromium.launch({headless,channel:existsSync(chromium.executablePath())?undefined:"chrome"});
+const launchOptions={headless,channel:existsSync(chromium.executablePath())?undefined:"chrome"};
+const browser=await chromium.launch(launchOptions);
+let secondBrowser;
 const pages=[];
 const names=["Wren","Ibis","Finch","Kite"];
 const wait={timeout:30_000};
@@ -17,6 +26,22 @@ async function menu(p,selector) {
   await p.locator(selector).click();
 }
 async function enter(p,mode) { await menu(p,'[data-find="'+mode+'"]'); }
+async function showCheckpoint(page,message,next) {
+  console.log(message);
+  if(headless || !process.stdin.isTTY)return;
+  await page.bringToFront();
+  const terminal=createInterface({input:process.stdin,output:process.stdout});
+  try { await terminal.question("Press Enter in the terminal to "+next+". "); }
+  finally { terminal.close(); }
+}
+async function openRecoveryBrowser() {
+  const programFiles=process.env["ProgramFiles(x86)"];
+  if(process.platform==="win32" && programFiles && existsSync(join(programFiles,"Microsoft","Edge","Application","msedge.exe"))) {
+    try { return await chromium.launch({headless,channel:"msedge"}); }
+    catch { /* The installed test browser can also start a separate, empty profile. */ }
+  }
+  return chromium.launch(launchOptions);
+}
 async function grouped(players,count) {
   await Promise.all(players.map(p=>p.waitForFunction(()=>!!document.querySelector(".game[data-queued]")?.dataset.team &&
     document.querySelector("#arena").dataset.deploying==="true",null,wait)));
@@ -42,12 +67,20 @@ async function leave(players) {
   await Promise.all(players.map(p=>p.locator("#demo-picker summary").waitFor({state:"visible"})));
 }
 try {
+  let recovery;
   for(const [i,name] of names.entries()){
     const ctx=await browser.newContext({viewport:i%2?{width:820,height:660}:{width:1100,height:750},permissions:["clipboard-read","clipboard-write"]});
     const page=await ctx.newPage();pages.push(page);
     await page.goto(home);await menu(page,"#open-profile");
     await page.locator("#player-input").fill(name);await page.locator("#player-save").click();
     await page.locator("#profile-name").getByText(name,{exact:true}).waitFor();
+    if(i===0) {
+      await page.locator("#copy-player-key").click();
+      const manualKey=page.locator("#manual-player-key");
+      await page.getByText("Key copied",{exact:true}).or(manualKey).filter({visible:true}).waitFor();
+      recovery=await manualKey.isVisible() ? await manualKey.inputValue() : await page.evaluate(()=>navigator.clipboard.readText());
+      assert.ok(/^[a-f0-9]{32}$/.test(recovery),"The game supplied a recovery key");
+    }
     await page.getByRole("button",{name:"Close player profile"}).click();
   }
   const [a,b,c,d]=pages;
@@ -69,22 +102,31 @@ try {
     assert.equal(await p.locator("#result-title").textContent(),"Wren wins");
   }
   assert.match(await a.locator("#global-result").textContent(),/1 W \/ 0 L/);
+  console.log("Final result: Wren wins. Wren has 1 W / 0 L.");
   await a.reload();
   await a.locator("#global-result").waitFor({state:"visible"});
   assert.match(await a.locator("#global-result").textContent(),/1 W \/ 0 L/);
-  await leave([a,b]);
-  await menu(a,"#open-profile");await a.locator("#copy-player-key").click();
-  const recovery=await a.locator("#manual-player-key").isVisible() ? await a.locator("#manual-player-key").inputValue() :
-    await a.evaluate(()=>navigator.clipboard.readText());
-  await a.getByRole("button",{name:"Close player profile"}).click();
-  const spare=await browser.newContext();
-  const recovered=await spare.newPage();await recovered.goto(home);await menu(recovered,"#open-profile");
+  if(output)await a.locator("#result").screenshot({path:join(output,"duel-after-refresh.png")});
+  await showCheckpoint(a,"Original browser after refresh: Wren still has 1 W / 0 L.","restore Wren in a separate browser");
+  secondBrowser=await openRecoveryBrowser();
+  const recovered=await secondBrowser.newPage({viewport:{width:940,height:710}});
+  await recovered.goto(home);
+  await menu(recovered,"#open-standings");
+  await recovered.getByText("Public duels · ranked by wins",{exact:true}).waitFor();
+  await recovered.getByRole("button",{name:"Close standings"}).click();
+  await menu(recovered,"#open-profile");
   await recovered.locator("#player-switch").click();await recovered.locator("#player-input").fill(recovery);
   await recovered.locator("#player-save").click();await recovered.locator("#profile-name").getByText("Wren",{exact:true}).waitFor();
   await recovered.getByRole("button",{name:"Close player profile"}).click();await menu(recovered,"#open-standings");
-  await recovered.getByText(/Your rank #1 · 1 W/).waitFor();
-  await spare.close();
-  console.log("Identity: a fresh browser restores Wren's single win with the private key.");
+  await recovered.getByText("Your rank #1 · 1 W / 0 L / 0 D",{exact:true}).waitFor();
+  const rows=recovered.locator("#standings-table tbody tr");
+  assert.equal(await rows.count(),2);
+  assert.deepEqual(await rows.nth(0).locator("td").allTextContents(),["1","Wren","1","0","0"]);
+  assert.deepEqual(await rows.nth(1).locator("td").allTextContents(),["2","Ibis","0","1","0"]);
+  if(output)await recovered.locator("#standings-dialog").screenshot({path:join(output,"duel-after-recovery.png")});
+  await showCheckpoint(recovered,"Fresh browser after key recovery: Wren has 1 W / 0 L. Ibis has 0 W / 1 L.","show the three- and four-player queues");
+  await secondBrowser.close();secondBrowser=undefined;
+  await leave([a,b]);
   for(const p of [a,b,c])await enter(p,"ffa");
   await c.getByText(/fourth seat open/).waitFor();
   await grouped([a,b,c],3);
@@ -101,6 +143,7 @@ try {
   console.log("Free-for-all: a fourth player fills the last seat; all four deploy and Ready before combat.");
   if(!headless)await new Promise(resolve=>setTimeout(resolve,2000));
 } finally {
+  await secondBrowser?.close();
   await browser.close();
   closeRoom();
   await new Promise(resolve=>http.close(resolve));

@@ -2,18 +2,53 @@
 
 ## Before the demo
 
-Use a fresh clone, Node.js 22.18 or later, and Chrome or Playwright Chromium. Run `npm ci` once. With the dependencies and browser installed, the crash demo runs locally, including its database. Put the terminal where the audience can see the restart messages alongside the two browser windows.
+On Bob's presentation laptop, open PowerShell and switch to the game folder.
+
+```powershell
+cd "C:\Users\zhubo\Documents\ChatGPT\CS 378\battle-sandbox"
+```
+
+Node.js runs the game server. npm installs the project's tools and runs the shortcuts in [package.json](../package.json). On a fresh checkout with Node.js 22.18 or later, run `npm ci` once to install the versions in the lockfile. Use installed Chrome or run `npx playwright install chromium` once before class. The three commands below each build the game and start their own local server, browsers and database. Demo wins stay in the local database. Leave room on the projector for both a browser and the terminal.
 
 ## Demonstration
 
 | Time | What to show |
 | --- | --- |
-| 0–2 min | Open the [playground](https://bob-zhu3.github.io/battle-sandbox/), place two opposing troops and pause on an exchange. Explain that both browsers in a match receive the server's view of the same fixed-tick battle. |
-| 2–7 min | Predict the two restart states in the table below. Run `npm run demo:crash`. Watch the old and new process IDs, the state read from disk, the retry and the five IDs drawn in each window. Then run `npm run demo:crash -- --control` to remove the receipts and watch the second crash charge Red twice. |
-| 7–11 min | Walk through one purchase from the [client's pending commands](../src/room-connection.ts) to the [server's receipt](../server/room.ts) and the [database save](../server/match-database.ts). A confirmation can be lost even when the purchase succeeded. |
-| 11–14 min | Run `node --test --test-name-pattern="online invites isolate" tests/online-match.test.mjs`. Red buys five Warriors while Blue buys one. One save reads an old version and is rejected. The request reloads, and both browsers get the same six troops. The test checks for the rejected save itself. Then run `node --test --test-name-pattern="control: without the version check" tests/online-match.test.mjs`: with `AND version>=?` both saves land, both players are told they bought, and one player's troops disappear. Finally run `node --test --test-name-pattern="leaderboard" tests/online-match.test.mjs`: a battle that ends inside two concurrent requests still adds one win. |
-| 14–17 min | Open the [200-troop fixture](https://bob-zhu3.github.io/battle-sandbox/?demo=crowd). The [before-and-after measurements](../README.md#measuring-a-crowded-field) show how turning drawing off isolated the slow part. Explain what still stutters at this size. |
-| 17–20 min | Run `npm run demo:commands` to answer the question below. Leave time for questions. |
+| 0–2 min | Open the [playground](https://bob-zhu3.github.io/battle-sandbox/). Place two opposing troops and pause. Point out **Play modes → Find Duel** and **Find Free-for-all**. |
+| 2–6 min | **1.** Run `npm run demo:crash`. Predict the restart states below. Watch the process IDs change. Both times the two browsers draw Warriors 1–5 and Red has 60 gold. |
+| 6–8 min | **2.** Run `npm run demo:crash -- --control`. The same purchase now has no receipt. The crash after saving leaves Red with 10 Warriors and zero gold after retry. |
+| 8–12 min | Use the slides to walk from a [pending purchase](../src/room-connection.ts) to its [receipt](../server/room.ts) and the [database save](../server/match-database.ts). For the performance slide, open the [200-troop field](https://bob-zhu3.github.io/battle-sandbox/?demo=crowd) and explain why turning drawing off isolated the slow part. |
+| 12–17 min | **3.** Run `npm run demo:matchmaking`. Wren and Ibis get a duel. Once Wren wins, the first browser refreshes and pauses on **1 W / 0 L**. Ask the audience to predict what a browser with empty storage will see. Press **Enter in PowerShell**. The second browser restores Wren's key and pauses on the personal standings. Point to Wren's one win and Ibis's one loss. Press **Enter** again to watch three players wait for a fourth, then a separate group fill immediately with four. |
+| 17–20 min | Take questions. The checks below can reproduce an exact database count, a lost update or a dropped Ready on demand. |
+
+### Why the key and the result are separate
+
+Two players can both pick the name Wren. The browser makes a random 128-bit secret when a player creates a profile. The server hashes that secret with SHA-256 and uses the hash as the player ID. The matchmaking queue reserves a team for that ID. Whoever holds the key can restore the profile on another browser. To do it by hand, choose **Play modes → Player profile → Copy recovery key** in the first browser. In a fresh browser, choose **Player profile → Use a recovery key → Restore player**, then open **Duel standings**. Keep the key off the projector.
+
+Only public duels feed the global standings. The database commits the final world state and a result with the same transaction. The result table permits one row for each **(match ID, round)**. A request based on an old version cannot change the outcome. The leaderboard adds up those stored results when it is read. Refreshing and restoring the key read the same win.
+
+These screenshots come from the same local demo. To capture a fresh pair, run `npm run demo:matchmaking -- --headless --output demo-captures`.
+
+| Original browser after refreshing | Fresh browser after restoring the key |
+| --- | --- |
+| ![Wren's result with one win and zero losses](demo/duel-after-refresh.png) | ![Personal standings showing Wren with one win and Ibis with one loss](demo/duel-after-recovery.png) |
+
+**For the database evidence**, run this test.
+
+```powershell
+node --test --test-name-pattern="only the winning checkpoint" tests/matchmaking.test.mjs
+```
+
+The test sets Blue's base to 1 HP and gives Red the finishing blow. Two requests process the ending. An older request then tries to save Blue as the winner. The test checks that the write is rejected, the result table contains exactly one row, and the record is one win for Red and one loss for Blue. [Test](../tests/matchmaking.test.mjs) · [Unique result](../drizzle/0001_matchmaking.sql) · [Transaction](../server/match-database.ts)
+
+**Other backup checks**
+
+| If asked about | Command and expected result |
+| --- | --- |
+| Simultaneous purchases | `node --test --test-name-pattern="online invites isolate" tests/online-match.test.mjs` rejects one stale save, then both players see the same six troops. |
+| Weakening the version check | `node --test --test-name-pattern="control: without the version check" tests/online-match.test.mjs` shows both players receiving confirmations while one purchase disappears. |
+| Wins within an invite room | `node --test --test-name-pattern="leaderboard" tests/online-match.test.mjs` checks the room's win count across concurrent requests and reconnects. |
+| Lost Ready or Undo | `npm run demo:commands` retries both controls. Close either demo window to finish. |
 
 ## Predict the outcome
 

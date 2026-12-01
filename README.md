@@ -46,7 +46,7 @@ The playground opens in your browser. Choose **Play modes** for a duel or a free
 
 ## Checks
 
-Run `npm run demo:matchmaking` for the matchmaking demo. It pairs two browsers while a third waits, recovers a winner's account on a fresh browser, and plays through both free-for-all group sizes. It uses its own local database. Add `-- --headless` to run it unattended.
+Run `npm run demo:matchmaking` for the matchmaking demo. It pairs Wren and Ibis while a third player waits. It pauses on Wren's one win after a refresh. Press Enter in the terminal to restore Wren's key in a separate browser with empty storage. Press Enter again at the standings to see both free-for-all group sizes. It uses its own local database. Add `-- --headless` to run it unattended.
 
 Expected values are worked out by hand rather than read back from the code under test. For example, five Warriors at 12 gold each leave Red 60 of its 120 gold, and two 40 HP Warriors trading 10-damage hits both fall on the fourth exchange.
 
