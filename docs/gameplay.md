@@ -4,7 +4,11 @@ How to play, the full roster and the scripted demo scenes. The [README](../READM
 
 Draw a squad onto the white field and watch it fight. The illustrated row along the bottom holds 44 troops and buildings and 10 spells. The home screen is a live playground. Open **Play modes** for a two-player duel or a three- or four-player free-for-all.
 
-**Play online.** Open the game, choose **Play modes**, then **Duel** or **Free-for-all**. Click **Copy invite** and send the link to the other players. Each match has its own field. Everyone can join from a phone or computer, draw a starting army, and press **Ready**. [Open Battle Sandbox](https://bob-zhu3.github.io/battle-sandbox/)
+**Find an opponent.** Under **Play modes**, choose **Find Duel** or **Find Free-for-all**. Pick your display name on the first visit. You can draw in the playground or cancel while searching. Two players get a duel. Three free-for-all players wait up to ten seconds for a fourth, then enter together. Four enter immediately. Everyone deploys troops and presses **Ready**. [Find a duel](https://bob-zhu3.github.io/battle-sandbox/?find=duel) · [Find a free-for-all](https://bob-zhu3.github.io/battle-sandbox/?find=ffa)
+
+**Play with friends.** Choose the **Duel** or **Free-for-all** invite option and send **Copy invite** to your friends. Each invite opens its own field. [Open Battle Sandbox](https://bob-zhu3.github.io/battle-sandbox/)
+
+**Keep your record.** Open **Play modes → Player profile → Copy recovery key** to save your private key. On another device choose **Use a recovery key** to restore your player. **Duel standings** shows the top 25 by public duel wins and your own rank. The match result also shows your record.
 
 ## Modes and controls
 

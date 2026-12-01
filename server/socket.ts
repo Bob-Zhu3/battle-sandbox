@@ -5,6 +5,7 @@ import { WebSocketServer, WebSocket } from "ws";
 import { CLOSE, SNAPSHOT_EVERY, type ServerMessage } from "../src/room-protocol.ts";
 import { TICKS_PER_SECOND, type Team } from "../src/simulation.ts";
 import { isMatchId } from "../src/match-link.ts";
+import { isQueueMatch } from "../src/matchmaking-protocol.ts";
 import { applyRoomMessage } from "./room-message.ts";
 import { Room, record } from "./room.ts";
 
@@ -25,6 +26,7 @@ export function attachRoom(server: Server, { rejoinGraceMs = 60_000, heartbeatMs
     const mode = url.pathname === MATCHES.duel.socket ? "duel" : url.pathname === MATCHES.ffa.socket ? "ffa" : null;
     if (!mode) return;
     const id = url.searchParams.get("match");
+    if (isQueueMatch(id)) { socket.destroy(); return; }
     if (id !== null && !isMatchId(id)) { socket.destroy(); return; }
     if (req.headers.origin) {
       try { if (new URL(req.headers.origin).host !== req.headers.host) { socket.destroy(); return; } }

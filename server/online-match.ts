@@ -3,13 +3,21 @@ import { CLOSE, type OnlineExchange as Exchange } from "../src/room-protocol.ts"
 import { TICKS_PER_SECOND } from "../src/simulation.ts";
 import { Room, record, type RoomCheckpoint } from "./room.ts";
 import { applyRoomMessage } from "./room-message.ts";
+import { ARRIVAL_MS, isQueueMatch } from "../src/matchmaking-protocol.ts";
+import { playerId, type MatchedSeat } from "./matchmaking.ts";
 
+export interface MatchTransition {
+  result?: {round:number; winner:Team|"draw"};
+  left: Team[];
+  closeAll: boolean;
+}
 export interface MatchStore {
   read(key: string): Promise<{version:number; data:string} | null>;
-  save(key: string, previous: number | null, data: string, now: number): Promise<boolean>;
+  save(key: string, previous: number | null, data: string, now: number, change?: MatchTransition): Promise<boolean>;
+  roster?(mode: MatchMode, id: string): Promise<MatchedSeat[]>;
 }
 interface Lease { client: string; token: string; seen: number; seq: number; disconnected?: number }
-interface SavedMatch { room: RoomCheckpoint; clock: number; leases: Partial<Record<Team,Lease>> }
+interface SavedMatch { room: RoomCheckpoint; clock: number; leases: Partial<Record<Team,Lease>>; assignedAt?: number; cancelled?: boolean }
 const slot = (ms: number) => Math.floor(ms*TICKS_PER_SECOND/1000);
 const SILENT_MS = 15_000, RESERVE_MS = 60_000;
 const active = (r: Room) => r.phase === "running" || r.phase === "countdown";
@@ -29,17 +37,45 @@ export async function exchange(store: MatchStore, mode: MatchMode, id: string, i
       !hello.remembered.every(v => typeof v === "string"))))) return error("Invalid join request.",1008);
 
   const key = mode + "/" + id;
+  const queued = isQueueMatch(id);
+  let members: MatchedSeat[] | undefined, assigned: MatchedSeat | undefined;
+  const unavailable = () => error("This match has closed. Find another match from the playground.",CLOSE.expired);
+  if (queued && op === "join" && record(hello)) {
+    const player = await playerId(hello.playerKey);
+    if (!player) return error("Use the player key that joined this queue.",CLOSE.full);
+    members = await store.roster?.(mode,id);
+    assigned = members?.find(member => member.player === player);
+    if (!assigned) return error("This match is reserved for its matched players.",CLOSE.full);
+  }
   for (let attempt=0; attempt<8; attempt++) {
     const row = await store.read(key), now = time(), wall = slot(now);
     if (!row && op !== "join") return error("Your seat reservation has ended.",CLOSE.expired);
     const saved: SavedMatch | null = row ? JSON.parse(row.data) : null;
-    const room = saved ? Room.restore(saved.room) : new Room(mode);
+    if (saved?.cancelled || (assigned?.state === "closed" && saved?.room.state.phase !== "finished")) return unavailable();
+    const names = members && Object.fromEntries(members.map(member => [member.team,member.name]));
+    const room = saved ? Room.restore(saved.room) : new Room(mode,names);
     const leases = saved?.leases ?? {};
+    const assignedAt = saved?.assignedAt ?? assigned?.assigned;
+    const change: MatchTransition = {left:[],closeAll:false};
+    let cancelled = false;
     let revision = saved?.room.state.revision ?? 0, clock = saved?.clock ?? wall, dirty = false;
     const start = clock;
     function advance(until: number) {
-      while (clock < until && active(room)) { room.advance(); clock++; revision++; }
+      while (clock < until && active(room)) {
+        room.advance(); clock++; revision++;
+        if (queued && room.outcome !== null) {
+          change.closeAll = true;
+          if (mode === "duel") change.result = {round:room.round,winner:room.outcome};
+        }
+      }
       clock = Math.max(until,clock);
+    }
+    function release(team: Team) {
+      if (queued) {
+        change.left.push(team);
+        if (room.phase === "deploy" || room.phase === "countdown") cancelled = change.closeAll = true;
+      }
+      room.leave(team); delete leases[team];
     }
 
     // A reconnect includes all elapsed game time, even if the host put the room to sleep.
@@ -47,7 +83,7 @@ export async function exchange(store: MatchStore, mode: MatchMode, id: string, i
     const occupied = room.sides.filter(team => leases[team]);
     const overdue = (lease: Lease) => (lease.disconnected ?? lease.seen + SILENT_MS) + RESERVE_MS;
     if (occupied.length && occupied.every(team => overdue(leases[team]!) <= now)) {
-      for (const team of occupied) { room.leave(team); delete leases[team]; revision++; }
+      for (const team of occupied) { release(team); revision++; }
       clock = wall; dirty = true;
     }
     const through = active(room) ? Math.min(wall,clock+180) : wall;
@@ -61,21 +97,26 @@ export async function exchange(store: MatchStore, mode: MatchMode, id: string, i
     for (const mark of timeouts) {
       if (slot(mark.at) > through) break;
       advance(slot(mark.at));
-      if (mark.release) { room.leave(mark.team); delete leases[mark.team]; }
+      if (mark.release) { release(mark.team); }
       else { room.disconnect(mark.team); leases[mark.team]!.disconnected = mark.at; }
       revision++; dirty = true;
     }
     const wasActive = active(room);
     advance(through);
+    if (assignedAt !== undefined && room.phase === "deploy" && now-assignedAt >= ARRIVAL_MS && room.sides.some(team => !leases[team])) {
+      cancelled = change.closeAll = dirty = true;
+    }
     const result: Exchange = empty();
-    if (clock < wall && active(room)) {
+    if (cancelled) {
+      dirty = true;
+    } else if (clock < wall && active(room)) {
       result.retry = true; dirty = true;
     } else {
       clock = Math.max(clock,wall);
       const side = room.sides.find(team => leases[team]?.client === client);
       const lease = side && leases[side];
       if (op === "join" && record(hello)) {
-        const joined = lease && side ? room.join(lease.token) :
+        const joined = assigned ? room.join(undefined,[],assigned.team) : lease && side ? room.join(lease.token) :
           room.join(hello.resumeToken as string | undefined,hello.remembered as string[] | undefined);
         if (!joined) return hello.resumeToken !== undefined ? error("Your seat reservation has ended.",CLOSE.expired) :
           error(room.phase === "deploy" ? "All seats are taken." : "This round is already under way.",CLOSE.full);
@@ -84,7 +125,7 @@ export async function exchange(store: MatchStore, mode: MatchMode, id: string, i
       } else if (!lease || !side) {
         return op === "disconnect" || op === "leave" ? empty() : error("This connection no longer holds the seat.",CLOSE.replaced);
       } else if (op === "leave") {
-        room.leave(side); delete leases[side]; revision++; dirty = true;
+        release(side); revision++; dirty = true;
       } else if (op === "disconnect") {
         if (lease.disconnected === undefined) {
           room.disconnect(side); lease.disconnected = now; revision++; dirty = true;
@@ -108,8 +149,8 @@ export async function exchange(store: MatchStore, mode: MatchMode, id: string, i
       }
     }
     if (!dirty && !(wasActive && (clock-start >= 45 || !active(room)))) return result;
-    const data: SavedMatch = {room:room.checkpoint(revision),clock,leases};
-    if (await store.save(key,row?.version ?? null,JSON.stringify(data),now)) return result;
+    const data: SavedMatch = {room:room.checkpoint(revision),clock,leases,...(queued ? {assignedAt,cancelled} : {})};
+    if (await store.save(key,row?.version ?? null,JSON.stringify(data),now,queued ? change : undefined)) return cancelled ? unavailable() : result;
   }
   return {events:[],retry:true};
 }

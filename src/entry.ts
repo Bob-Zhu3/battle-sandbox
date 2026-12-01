@@ -8,4 +8,7 @@ if (matchMode(location.pathname)) {
     history.replaceState(null,"",url);
   }
   void import("./room-client.ts");
-} else void import("./main.ts");
+} else {
+  void import("./main.ts");
+  void import("./matchmaking-ui.ts");
+}

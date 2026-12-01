@@ -31,6 +31,7 @@ export class Room {
   countdownTicks = 0;
   readonly mode: MatchMode;
   readonly sides: readonly Team[];
+  readonly names?: Partial<Record<Team,string>>;
   readonly seats: Partial<Record<Team, Seat>> = {};
   readonly gold: Partial<Record<Team, number>> = {};
   world = createBattle([]);
@@ -42,9 +43,10 @@ export class Room {
   private strokes: Stroke[] = [];
   private nextId = 1;
 
-  constructor(mode: MatchMode = "duel") {
+  constructor(mode: MatchMode = "duel", names?: Partial<Record<Team,string>>) {
     this.mode = mode;
-    this.sides = MATCHES[mode].teams;
+    this.names = names;
+    this.sides = names ? MATCHES[mode].teams.filter(team => names[team] !== undefined) : MATCHES[mode].teams;
     for (const team of this.sides) {
       this.seats[team] = { connected: false, reserved: false, ready: false };
       this.gold[team] = STARTING_GOLD;
@@ -53,7 +55,7 @@ export class Room {
   }
 
   private startWhenReady() {
-    const roster = this.sides.filter(team => this.players[team]);
+    const roster = this.names ? this.sides : this.sides.filter(team => this.players[team]);
     if (this.phase === "deploy" && roster.length >= MATCHES[this.mode].minimum &&
         roster.every(team => this.seats[team]!.connected && this.seats[team]!.ready)) {
       this.countdownTicks = COUNTDOWN_TICKS;
@@ -61,12 +63,13 @@ export class Room {
     }
   }
 
-  join(resumeToken?: string, remembered: readonly string[] = []): Joined | undefined {
+  join(resumeToken?: string, remembered: readonly string[] = [], assigned?: Team): Joined | undefined {
     const sides = this.sides;
     // A fresh tab can reclaim a remembered, disconnected seat without displacing a live tab.
-    const team = resumeToken !== undefined ? sides.find(side => this.players[side]?.token === resumeToken)
+    const team = assigned !== undefined ? sides.find(side => side === assigned && (this.players[side] || this.phase === "deploy"))
+      : resumeToken !== undefined ? sides.find(side => this.players[side]?.token === resumeToken)
       : sides.find(side => this.seats[side]!.reserved && remembered.some(token => this.players[side]?.token === token))
-        ?? (this.phase === "deploy" ? sides.find(side => !this.players[side]) : undefined);
+        ?? (!this.names && this.phase === "deploy" ? sides.find(side => !this.players[side]) : undefined);
     if (!team) return;
     const isNew = !this.players[team];
     const player = this.players[team] ??= { token: crypto.randomUUID(), receipts: new Map() };
@@ -83,6 +86,11 @@ export class Room {
   }
 
   leave(team: Team) {
+    if (this.names && this.phase==="finished") {
+      // A matched result keeps its original participants, including after they close their tabs.
+      this.seats[team]!.connected = this.seats[team]!.reserved = false;
+      return;
+    }
     delete this.players[team];
     // The wins belong to the player, so whoever takes the seat next starts at zero.
     this.wins[team] = 0;
@@ -225,6 +233,7 @@ export class Room {
     if (!this.seats[team]?.connected) return "Your seat is not connected.";
     if (!record(action)) return "Unknown room command.";
     if (action.type === "new-round" && this.phase === "finished") {
+      if (this.names) return "Find another match to play again.";
       this.strokes = [];
       this.resetRound();
       return;
@@ -273,8 +282,8 @@ export class Room {
       this.phase = "finished";
       // Counted on the one tick the battle ends. A request that replays this tick starts from its
       // checkpoint's count, so a retry or a losing concurrent request cannot add the win again.
-      // An army whose player has left can still win, but nobody holds the seat to credit.
-      if (this.outcome !== "draw" && this.players[this.outcome]) this.wins[this.outcome]!++;
+      // Matched seats keep their owners. An abandoned invite seat can change hands.
+      if (this.outcome !== "draw" && (this.players[this.outcome] || this.names?.[this.outcome])) this.wins[this.outcome]!++;
     }
     return paid || this.outcome !== null;
   }
@@ -288,7 +297,7 @@ export class Room {
   }
 
   static restore(saved: RoomCheckpoint) {
-    const state = saved.state, world = state.world, room = new Room(state.mode);
+    const state = saved.state, world = state.world, room = new Room(state.mode,state.names);
     room.round = state.round;
     room.phase = state.phase;
     room.outcome = state.outcome;
@@ -312,6 +321,6 @@ export class Room {
   snapshot(revision: number): Snapshot {
     const seats: Snapshot["seats"] = {};
     for (const team of this.sides) seats[team] = { ...this.seats[team]! };
-    return { type: "snapshot", mode: this.mode, countdown: Math.ceil(this.countdownTicks / TICKS_PER_SECOND), round: this.round, revision, phase: this.phase, seats, gold: { ...this.gold }, world: this.world, outcome: this.outcome, wins: { ...this.wins } };
+    return { type: "snapshot", mode: this.mode, countdown: Math.ceil(this.countdownTicks / TICKS_PER_SECOND), round: this.round, revision, phase: this.phase, seats, gold: { ...this.gold }, world: this.world, outcome: this.outcome, wins: { ...this.wins }, ...(this.names ? {names:this.names} : {}) };
   }
 }

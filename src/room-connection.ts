@@ -2,6 +2,8 @@ import { CLOSE, restoreUnitKinds, type ClientMessage, type ReceiptedCommand, typ
 import { MATCHES, type MatchMode, type Team } from "./battlefield.ts";
 import { isMatchId } from "./match-link.ts";
 import { OnlineWire } from "./online-wire.ts";
+import { isQueueMatch, randomKey } from "./matchmaking-protocol.ts";
+import { currentProfile } from "./player-profile.ts";
 
 export type ConnectionState = "joining" | "online" | "reconnecting" | "full" | "expired" | "replaced";
 interface Callbacks {
@@ -47,8 +49,9 @@ export function connectRoom(mode: MatchMode, callbacks: Callbacks, { stallMs = 5
   if (id !== null) url.searchParams.set("match",id);
   url.protocol = service.protocol === "https:" ? "wss:" : "ws:";
   const hosted = !!onlineConfig;
+  const matched = isQueueMatch(id);
   const api = new URL("/api/matches/"+mode+"/"+(id ?? "lobby"),service);
-  let useHttp = false;
+  let useHttp = matched && !hosted;
 
   function save() {
     try {
@@ -75,7 +78,8 @@ export function connectRoom(mode: MatchMode, callbacks: Callbacks, { stallMs = 5
   }
   function transmit(message: ClientMessage) { socket.send(JSON.stringify(message)); }
 
-  function connect(client = hosted ? crypto.randomUUID() : "") {
+  function connect(client = hosted || matched ? (crypto.randomUUID?.() ??
+    randomKey().replace(/^(........)(....)(....)(....)(............)$/, "$1-$2-$3-$4-$5")) : "") {
     const current = socket = useHttp ? new OnlineWire(api,client) : new WebSocket(url);
     let welcomed = false, ended = false;
     const fallback = () => {
@@ -100,7 +104,7 @@ export function connectRoom(mode: MatchMode, callbacks: Callbacks, { stallMs = 5
       if (stopped || current !== socket) return;
       const remembered = MATCHES[mode].teams.map(team => stored(storageKey, team)).flatMap(seat => seat.resumeToken ? [seat.resumeToken] : []);
       const seat = session.resumeToken ? {resumeToken:session.resumeToken} : {remembered};
-      current.send(JSON.stringify({type:"join",...seat,...(hosted?{client}:{})}));
+      current.send(JSON.stringify({type:"join",...seat,...(hosted?{client}:{}),...(matched ? {playerKey:currentProfile()?.key} : {})}));
     });
     socket.addEventListener("message", (raw) => {
       if (stopped || current !== socket || ended) return;

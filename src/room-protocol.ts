@@ -35,6 +35,7 @@ export interface Snapshot {
   outcome: Outcome | null;
   // The leaderboard: battles each seated player has won in this match. Match services older than it omit it.
   wins?: Partial<Record<Team, number>>;
+  names?: Partial<Record<Team, string>>;
 }
 export interface PlacementMessage { round: number; commandId: number; action: PurchaseCommand }
 // Ready, Undo and Clear share the purchases' per-round command IDs, so a resent one returns its receipt.
@@ -44,7 +45,7 @@ export interface PlacementAck { type: "placement-ack"; round: number; commandId:
 export interface CommandAck { type: "command-ack"; round: number; commandId: number }
 // controlReceipts tells a newer client that this server also keeps receipts for room controls.
 export interface Joined { type: "joined"; team: Team; resumeToken: string; controlReceipts?: true }
-export type ClientMessage = { type: "join"; resumeToken?: string; remembered?: string[] } | ReceiptedCommand | { round: number; seq: number; action: ControlAction };
+export type ClientMessage = { type: "join"; resumeToken?: string; remembered?: string[]; playerKey?: string } | ReceiptedCommand | { round: number; seq: number; action: ControlAction };
 export type ServerMessage = Snapshot | Joined | PlacementAck | CommandAck | { type: "error"; message: string; round?: number; commandId?: number };
 export interface OnlineExchange { events: ServerMessage[]; close?: number; retry?: boolean }
 

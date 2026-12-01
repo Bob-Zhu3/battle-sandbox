@@ -25,6 +25,8 @@
     "demo:siege": "node scripts/demo-encounters.mjs --siege",
     "predemo:room": "npm run build --silent",
     "demo:room": "node scripts/demo-room.mjs",
+    "predemo:matchmaking": "npm run build --silent",
+    "demo:matchmaking": "node scripts/demo-matchmaking.mjs",
     "predemo:oddities": "npm run build --silent",
     "demo:oddities": "node scripts/demo-encounters.mjs --oddities",
     "precheck:modes": "npm run build --silent",

@@ -1,10 +1,20 @@
 import { defineConfig } from "vite";
 import { attachRoom } from "./server/socket.ts";
+import { localMatchmaking, localQueueFile } from "./server/local-matchmaking.ts";
+import type { PreviewServer, ViteDevServer } from "vite";
+
+function attachGame(server: ViteDevServer | PreviewServer) {
+  if (!server.httpServer) return;
+  const queue = localMatchmaking(localQueueFile());
+  server.middlewares.use(queue.middleware);
+  server.httpServer.once("close",() => queue.close());
+  attachRoom(server.httpServer);
+}
 
 export default defineConfig({
   plugins: [{
     name: "battle-rooms",
-    configureServer(server) { if (server.httpServer) attachRoom(server.httpServer); },
-    configurePreviewServer(server) { attachRoom(server.httpServer); },
+    configureServer: attachGame,
+    configurePreviewServer: attachGame,
   }],
 });

@@ -4,6 +4,8 @@ Paint troops onto a shared field and watch them fight, alone in the playground o
 
 [Play online](https://bob-zhu3.github.io/battle-sandbox/) · [How to play](docs/gameplay.md) · [Live demo guide](docs/defense.md)
 
+Choose **Play modes → Find Duel** or **Find Free-for-all** to meet other players. Choose a display name once and keep drawing in the playground while you wait. Two players get a duel immediately. The third free-for-all player opens a ten-second window for a fourth. A full group enters immediately. At the deadline the group of three enters deployment. Everyone draws their opening army and presses **Ready**. [Find a duel](https://bob-zhu3.github.io/battle-sandbox/?find=duel) · [Find a free-for-all](https://bob-zhu3.github.io/battle-sandbox/?find=ffa)
+
 Run `npm run demo:spells` for a paused volley of lightning, a falling meteor, and a fault opening beneath the front line. Press Space to see the impacts and their fading marks, then choose a spell to cast it yourself.
 
 Run `npm run demo:pixels` to open a 32-troop skirmish just before a meteor lands. The pixel artwork runs in the playground, duels and free-for-all matches. Press Play to see what happens when a Lancer meets a Warrior and a raised shield, or when a Rhino Rider charges a front rank. [Lancer demo](https://bob-zhu3.github.io/battle-sandbox/?demo=lancer) · [Rhino Rider demo](https://bob-zhu3.github.io/battle-sandbox/?demo=rhino)
@@ -43,6 +45,8 @@ The playground opens in your browser. Choose **Play modes** for a duel or a free
 `npm run dev` serves the game on loopback only. To serve the production build, run `npm run build` and `npm start`. The Node server defaults to `127.0.0.1:4173` and accepts `HOST` and `PORT`.
 
 ## Checks
+
+Run `npm run demo:matchmaking` for the matchmaking demo. It pairs two browsers while a third waits, recovers a winner's account on a fresh browser, and plays through both free-for-all group sizes. It uses its own local database. Add `-- --headless` to run it unattended.
 
 Expected values are worked out by hand rather than read back from the code under test. For example, five Warriors at 12 gold each leave Red 60 of its 120 gold, and two 40 HP Warriors trading 10-damage hits both fall on the fourth exchange.
 
@@ -111,7 +115,7 @@ The crash database runs SQLite in WAL mode with `synchronous=FULL` and `fullfsyn
 
 ## Known limitations
 
-- **A local server crash ends its matches.** `npm run play`, `npm run dev`, `npm run preview` and `npm start` keep matches in memory ([server/socket.ts](server/socket.ts)). Only the hosted service survives a restart. `npm run demo:crash` runs that hosted handler against a local SQLite file.
+- **Local invite rooms live in memory.** A local restart ends invite rooms served by [the WebSocket server](server/socket.ts). Public queues and matched rooms use SQLite locally (`.battle-data/matchmaking.sqlite`) and D1 online. `npm run demo:crash` runs the hosted handler against a disposable SQLite file.
 - **Ready, Undo and Clear are resent only by a matching match service.** The client resends them after a reconnect only when the server's join reply says it keeps receipts for them (`controlReceipts`). GitHub Pages publishes the client on every push, but the hosted match service is deployed separately. Until it is redeployed, the new client sends these three the old way and does not resend them ([src/room-connection.ts](src/room-connection.ts)).
 - **Determinism is checked on two engines, for two fights.** `npm run check:engines` finds V8 (Node) and JavaScriptCore (Safari's engine) identical at every tick of both benchmark crowds. Those fights call only `Math.hypot` and `Math.sqrt`, which agree bit for bit. `Math.sin`, `Math.cos` and `Math.atan2` do not: across 20,000 inputs, sin and cos differed in about 3% of results and atan2 in about 18% between Node 22 and Chrome 158, and JavaScriptCore differed from both. Troops whose movement uses them can drift by a rounding step between engines. SpiderMonkey (Firefox) is untested. Matches are unaffected because browsers draw the server's snapshots, sent every 3 ticks. Only the single-player playground runs the simulation in the browser.
 - **Some silent links go unnoticed.** During deployment the server sends nothing until someone acts, so a browser whose link died without closing finds out only when it next sends a command. The hosted socket has no heartbeat. It syncs with the saved match on the browser's behalf while the socket is open, so a browser that vanishes without closing keeps its seat marked as connected until the platform drops the socket. A browser on the HTTPS fallback that stops polling is marked disconnected after 15 seconds.
@@ -119,7 +123,7 @@ The crash database runs SQLite in WAL mode with `synchronous=FULL` and `fullfsyn
 - **Large crowds still stutter.** At 200 troops, roughly a third of frame intervals exceed 25 ms.
 - **A killed process is not a power loss.** `npm run demo:crash` kills the server with SIGKILL, so every write it made is still in the operating system's cache. It tests the two commit boundaries and the retry, not a torn write or a power cut. The crash database sets `synchronous=FULL` and `fullfsync=ON`, but nothing here cuts power. The hosted service relies on D1's durability instead.
 - **Clock skew can show a player a tick that a later save contradicts.** Game time comes from the clock of whichever instance handles a request. The saved match never moves backward, but a request that advances fewer than 45 ticks with no change does not save. A request on an instance whose clock is behind then replays from the older checkpoint and reports an earlier tick. In a local probe, an instance 100 ms behind reported tick 84 after the client had been shown 90. A purchase on that instance lands at the earlier tick. Seat deadlines also use each instance's own clock.
-- **The leaderboard covers one match.** It ranks the seated players by battles won since they took their seats. It has no player names and is not kept across matches. A seat's count clears when its player leaves or the reservation expires, and an army that wins after its player left credits nobody. Like the resent controls, it appears on the live site only after the hosted match service is redeployed.
+- **Duel records belong to player keys.** Two people can share a display name. A key restores its owner's record on another device. Losing both the browser data and the recovery key loses access to that record. Historical invite games and free-for-alls have room standings. The global board ranks completed public duels by wins, with equal wins sharing a rank.
 
 ## How it works
 
@@ -129,7 +133,9 @@ The browser playground and Node match server share a deterministic 60-tick simul
 
 ### Matches
 
-The server validates territory and funds, assigns IDs and sends snapshots of the same 960 × 360 arena to every browser. The local Node server broadcasts over WebSockets. The hosted game also supports HTTPS when a network blocks the socket connection. The invite identifies the field. Each browser stores its own separate seat token for that match. When a battle ends, the result banner's leaderboard ranks the seated players by battles won in the match. A rematch keeps the counts.
+Public matchmaking admits the oldest waiting players. Each profile has one active ticket across both queues. Contacts refresh that ticket, and 25 seconds of silence releases a waiting place. The database assigns an entire group and its team colors in a single transaction. A player key admits only its assigned team. If an assigned player fails to arrive within 60 seconds or leaves during deployment, the group can search again. A completed public duel saves one outcome per match and round in the transaction that commits its final battle tick. Global wins, losses and draws come from those outcomes. [Queue](server/matchmaking.ts) · [Checkpoint write](server/match-database.ts) · [Failure checks](tests/matchmaking.test.mjs)
+
+The server validates territory and funds, assigns IDs and sends snapshots of the same 960 × 360 arena to every browser. The local Node server broadcasts invite games over WebSockets. The hosted game also supports HTTPS when a network blocks the socket connection. An invite identifies the field. Each browser stores its own separate seat token for that match. In an invite room, the result banner ranks seated players by battles won in that room and carries those counts into a rematch.
 
 GitHub Pages serves the game, artwork, and sound. The separate match server saves the world, seat reservations and command receipts together in a database. Each update checks the previous version before committing, so purchases from two players can land together. When a match wakes, the shared simulation advances by the elapsed number of ticks. Expired room records are reclaimed as new matches are created. Run `npm run build:site` to build the match server and its database migration. When changing shared rules or the multiplayer protocol, deploy that server with the matching client release.
 

@@ -10,9 +10,12 @@ import { matchCues } from "./sound-events.ts";
 import { bountyFor } from "./transformations.ts";
 import { UNIT_DEFINITIONS, placementKind, type RecruitKind } from "./units.ts";
 import { matchLink, matchMode } from "./match-link.ts";
+import { isQueueMatch } from "./matchmaking-protocol.ts";
+import { readStandings } from "./player-profile.ts";
 
 const mode: MatchMode = matchMode(location.pathname)!;
 const match = MATCHES[mode];
+const matched = isQueueMatch(new URL(location.href).searchParams.get("match"));
 const field = createField(mode);
 const game = document.querySelector<HTMLElement>(".game")!;
 const guide = element("empty-guide");
@@ -22,6 +25,7 @@ const hint = element("deploy-hint");
 const play = element<HTMLButtonElement>("play"), undo = element<HTMLButtonElement>("undo"), clear = element<HTMLButtonElement>("clear");
 const state = element("match-state"), scenario = element("scenario-name"), result = element("result");
 const leaderboard = element<HTMLOListElement>("leaderboard");
+let recordRound = 0;
 let standings = "";
 const empty: World = { tick: 0, units: [], arrows: [] };
 const showIds = new URLSearchParams(location.search).get("ids") === "1";
@@ -35,10 +39,11 @@ let draft: readonly ArenaPoint[] = [], draftKind: RecruitKind = "warrior";
 
 document.title = match.name + " · Battle Sandbox";
 game.dataset.room = ""; game.dataset.mode = mode;
+if (matched) game.dataset.queued = "";
 element("demo-picker").hidden = element("team-tools").hidden = true;
 element("room-leave").hidden = scenario.hidden = false;
 const invite = element<HTMLButtonElement>("room-invite"), manualInvite = element<HTMLInputElement>("invite-url");
-invite.hidden = false;
+invite.hidden = matched;
 let inviteTimer = 0;
 invite.addEventListener("click",async () => {
   const link = matchLink(location.href).href;
@@ -89,7 +94,7 @@ function showLeaderboard(snap: Snapshot, roster: readonly Team[]) {
     swatch.style.setProperty("--dye", ARMIES[side].hem);
     total.textContent = count(side) + (count(side) === 1 ? " win" : " wins");
     // The spaces keep the row readable as text. A grid ignores spaces between its items.
-    row.append(place, " ", swatch, ARMIES[side].name + (side === team ? " (you)" : ""), " ", total);
+    row.append(place, " ", swatch, (snap.names?.[side] ?? ARMIES[side].name) + (side === team ? " (you)" : ""), " ", total);
     return row;
   }));
 }
@@ -101,7 +106,7 @@ function updateInterface() {
   const live = snap?.phase === "running", countdown = snap?.phase === "countdown";
   const ready = !!(team && snap?.seats[team]?.ready);
   const ownCount = snap?.world.units.filter(unit => unit.team === team).length ?? 0;
-  const name = team ? ARMIES[team].name : "";
+  const name = team ? snap?.names?.[team] ?? ARMIES[team].name : "";
   const camp = team ? campFor(mode, team).label : "";
   const roster = match.teams.filter(side => snap?.seats[side]?.connected || snap?.seats[side]?.reserved);
   field.canvas.dataset.deploying = String(edit);
@@ -113,6 +118,13 @@ function updateInterface() {
   scenario.textContent = team ? name + " · " + match.name : match.name;
   for (const color of match.teams) {
     const seat = snap?.seats[color], tag = element(color + "-seat");
+    if (snap?.names?.[color]) {
+      const label=element(color+"-score").querySelector<HTMLElement>(".pennant-name")!;
+      if (label.textContent !== snap.names[color]) {
+        label.textContent=snap.names[color]!;
+        label.title=ARMIES[color].name+" · "+snap.names[color];
+      }
+    }
     const offline = seat?.reserved || (reconnecting && color === team);
     const base = snap?.world.bases?.find(b => b.team === color);
     tag.hidden = closed || (!deploy && !offline && !base);
@@ -128,7 +140,8 @@ function updateInterface() {
   undo.setAttribute("aria-description","Refund your last squad"); clear.setAttribute("aria-description","Refund your whole formation");
   play.hidden = !closed && (reconnecting || live || countdown || !snap);
   play.disabled = !closed && (link !== "online" || (!!deploy && (!edit || !ownCount)));
-  element("play-label").textContent = closed ? "Join again" : snap?.phase === "finished" ? "New round" : ready ? "Ready ✓" : "Ready";
+  element("play-label").textContent = matched && (closed || snap?.phase==="finished") ? "Find another match" :
+    closed ? "Join again" : snap?.phase === "finished" ? "New round" : ready ? "Ready ✓" : "Ready";
   state.textContent = closed ? "Disconnected" : reconnecting ? "Reconnecting" : !snap ? "Joining" : deploy ? "Deployment" : countdown ? "Starting" : live ? (edit ? "Live" : "Eliminated") : "Finished";
   element("countdown").hidden = !countdown;
   element("countdown-number").textContent = String(snap?.countdown ?? 3);
@@ -137,9 +150,10 @@ function updateInterface() {
   instructions.textContent = closed ? notice || "Join again for an open seat." : !snap ? "Connecting to the field…" : "Draw your army, then press Ready. Keep your base standing.";
   let status = "";
   if (deploy && snap) {
-    const missing = Math.max(0, match.minimum - roster.length);
+    const missing = Math.max(0, (snap.names ? Object.keys(snap.names).length : match.minimum) - roster.length);
     if (roster.some(side => snap.seats[side]?.reserved)) status = "Waiting for a player to reconnect.";
-    else if (missing) status = "Waiting for " + missing + " more player" + (missing === 1 ? "" : "s") + ". Share the match with Copy invite.";
+    else if (missing) status = matched ? "Waiting for matched players to arrive." :
+      "Waiting for " + missing + " more player" + (missing === 1 ? "" : "s") + ". Share the match with Copy invite.";
     else if (ready) status = "Formation locked. Waiting for everyone to be ready.";
     else if (ownCount) status = "Press Ready when your army is set.";
   }
@@ -148,9 +162,18 @@ function updateInterface() {
   hint.hidden = !hint.textContent;
   result.hidden = closed || snap?.phase !== "finished";
   if (!result.hidden && snap?.outcome) {
-    element("result-title").textContent = snap.outcome === "draw" ? "Draw" : ARMIES[snap.outcome].name + " wins";
+    element("result-title").textContent = snap.outcome === "draw" ? "Draw" : (snap.names?.[snap.outcome] ?? ARMIES[snap.outcome].name) + " wins";
     element("result-detail").textContent = "Battle ended on tick " + snap.world.tick + ".";
-    showLeaderboard(snap, roster);
+    showLeaderboard(snap, snap.names ? match.teams.filter(side=>snap.names?.[side] !== undefined) : roster);
+    if (matched && mode==="duel" && recordRound!==snap.round) {
+      recordRound=snap.round;
+      const line=element("global-result");
+      void readStandings().then(({you})=>{
+        if (!you) return;
+        line.textContent="Duel rank #"+you.rank+" · "+you.wins+" W / "+you.losses+" L / "+you.draws+" D";
+        line.hidden=false;
+      }).catch(()=>{recordRound=0;});
+    }
   }
 }
 
@@ -218,12 +241,18 @@ const connection = connectRoom(mode, {
       const earned = event.world.units.reduce((sum, u) => sum + (u.killedBy === team && u.lastHitTick !== null && u.lastHitTick > previous.world.tick ? bountyFor(u) : 0), 0);
       if (earned) bounty = { tick: event.world.tick, amount: earned };
     }
-    const visible = match.teams.filter(side => event.phase === "deploy" || event.world.bases?.some(b => b.team === side));
+    const visible = match.teams.filter(side => (!event.names || event.names[side] !== undefined) &&
+      (event.phase === "deploy" || event.world.bases?.some(b => b.team === side)));
     field.updateScore(event.world, visible);
     paint(); updateInterface();
   },
 });
 play.addEventListener("click", () => {
+  if (matched && (latest?.phase==="finished" || ["full","expired","replaced"].includes(link))) {
+    connection.close(true);
+    const home = new URL(element<HTMLAnchorElement>("room-leave").href);
+    home.searchParams.set("find",mode); location.assign(home.href); return;
+  }
   if (link !== "online") { location.reload(); return; }
   cancelStroke();
   if (latest?.phase === "finished") send({ type: "new-round" });
