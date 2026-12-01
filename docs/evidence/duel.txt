@@ -1,0 +1,20 @@
+Same-file comparison on 2026-12-01. Node v24.22.3.
+Test file SHA-256: 7318977a1146e4c6594d3657320f68bbe6dbf9116a727bbd3dd32586f9c4ce4a
+
+Starter 6019281 | node --test tests/duel.test.mjs | exit 1
+Path prefix shortened to STARTER.
+Error [ERR_MODULE_NOT_FOUND]: Cannot find module 'STARTER/src/simulation.ts' imported from STARTER/tests/duel.test.mjs
+
+Game f956b39 | node --test tests/duel.test.mjs | exit 0
+✔ Warriors in reach with 40 HP trade simultaneous hits until both die (6.378ms)
+✔ Warriors in reach with 30 HP trade simultaneous hits until both die (1.5185ms)
+✔ equal-distance targets resolve by ID even when storage order is reversed (0.2845ms)
+✔ movement closes on the nearest living enemy at the fixed speed (0.129ms)
+ℹ tests 4
+ℹ suites 0
+ℹ pass 4
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 120.5673

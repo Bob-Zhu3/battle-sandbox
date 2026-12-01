@@ -1,0 +1,23 @@
+Crowd benchmark replay on 2026-12-01. The timing harness came from f956b39.
+Each block is the benchmark's output for the indicated checkout. Seedless mirrored armies; one warm-up plus three timed fights per size. All three blocks use the same browser, GPU, viewport and device scale.
+
+Game 93f1d7e
+$ npm run bench:crowd -- --root ../battle-crowd-before --sim-only
+Graphics: ANGLE (Intel, Intel(R) Graphics (0x00007D67) Direct3D11 vs_5_0 ps_5_0, D3D11-32.0.101.8826) (headless)
+Chromium 158.0.8127.37 1280x720 DPR 1, muted; measures ticks 33–152, 3 runs per size after one warm-up.
+{"troops":80,"draw":false,"aliveAt152":49,"hash":"36e31553e2b06b2248c2c055c89a67f0abb801ef8c679b91f8a42c5357a349ce","reference":"beforeLancerCharge","measuredFrames":1431,"fps":240.1,"rafMs":{"p50":4.2,"p95":4.3},"framesOver25ms":0,"framePercentOver25ms":0,"simMs":{"p50":0.7,"p95":1.2},"canvasSubmitMs":{"p50":0,"p95":0}}
+{"troops":200,"draw":false,"aliveAt152":156,"hash":"e4a56e810ac2ed97e00131c8d3995d0f0d01eab5722b1ef682fa4447856c5628","reference":"beforeLancerCharge","measuredFrames":1431,"fps":240.1,"rafMs":{"p50":4.2,"p95":4.3},"framesOver25ms":0,"framePercentOver25ms":0,"simMs":{"p50":3.3,"p95":4},"canvasSubmitMs":{"p50":0,"p95":0}}
+
+Game 93f1d7e
+$ npm run bench:crowd -- --root ../battle-crowd-before
+Graphics: ANGLE (Intel, Intel(R) Graphics (0x00007D67) Direct3D11 vs_5_0 ps_5_0, D3D11-32.0.101.8826) (headless)
+Chromium 158.0.8127.37 1280x720 DPR 1, muted; measures ticks 33–152, 3 runs per size after one warm-up.
+{"troops":80,"draw":true,"aliveAt152":49,"hash":"36e31553e2b06b2248c2c055c89a67f0abb801ef8c679b91f8a42c5357a349ce","reference":"beforeLancerCharge","measuredFrames":260,"fps":43.1,"rafMs":{"p50":24.9,"p95":29.2},"framesOver25ms":53,"framePercentOver25ms":20.4,"simMs":{"p50":0.6,"p95":0.9},"canvasSubmitMs":{"p50":1.3,"p95":1.7}}
+{"troops":200,"draw":true,"aliveAt152":156,"hash":"e4a56e810ac2ed97e00131c8d3995d0f0d01eab5722b1ef682fa4447856c5628","reference":"beforeLancerCharge","measuredFrames":94,"fps":15.7,"rafMs":{"p50":62.5,"p95":66.7},"framesOver25ms":94,"framePercentOver25ms":100,"simMs":{"p50":3.4,"p95":4.1},"canvasSubmitMs":{"p50":3.1,"p95":3.4}}
+
+Game 07d8b57
+$ npm run bench:crowd -- --root ../battle-crowd-after
+Graphics: ANGLE (Intel, Intel(R) Graphics (0x00007D67) Direct3D11 vs_5_0 ps_5_0, D3D11-32.0.101.8826) (headless)
+Chromium 158.0.8127.37 1280x720 DPR 1, muted; measures ticks 33–152, 3 runs per size after one warm-up.
+{"troops":80,"draw":true,"aliveAt152":49,"hash":"36e31553e2b06b2248c2c055c89a67f0abb801ef8c679b91f8a42c5357a349ce","reference":"beforeLancerCharge","measuredFrames":1430,"fps":239.9,"rafMs":{"p50":4.2,"p95":4.3},"framesOver25ms":0,"framePercentOver25ms":0,"simMs":{"p50":0.5,"p95":0.6},"canvasSubmitMs":{"p50":0.7,"p95":4.1}}
+{"troops":200,"draw":true,"aliveAt152":156,"hash":"e4a56e810ac2ed97e00131c8d3995d0f0d01eab5722b1ef682fa4447856c5628","reference":"beforeLancerCharge","measuredFrames":853,"fps":142.7,"rafMs":{"p50":8.3,"p95":8.5},"framesOver25ms":0,"framePercentOver25ms":0,"simMs":{"p50":1.5,"p95":1.7},"canvasSubmitMs":{"p50":2.1,"p95":7.6}}

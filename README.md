@@ -16,7 +16,7 @@ Run `npm run demo:pixels` to open a 32-troop skirmish just before a meteor lands
 
 - **Starting point.** An empty TypeScript canvas project, tagged [`project-start`](https://github.com/Bob-Zhu3/battle-sandbox/tree/project-start) at commit `6019281`. Everything after the tag is project work: [all changes since the start](https://github.com/Bob-Zhu3/battle-sandbox/compare/project-start...main).
 - **Change from the proposal.** This game replaces the agent-delivery simulator in the proposal. A live match puts concurrent purchases, reconnects and a server crash on screen in two browser windows at once.
-- **Team and contributions.** Bob Zhu and Cunzhou Ran shared the game design and the work of deciding how multiplayer should behave when something goes wrong. Bob specified troop interactions and the expected results of the two server crashes. Cunzhou helped design how matches should handle failures and proposed cases to test that behavior. OpenAI Codex implemented the game, tests and demo scripts, ran the checks and helped prepare the writeup. The [commit history](https://github.com/Bob-Zhu3/battle-sandbox/commits/main) records the changes.
+- **Team and contributions.** Bob Zhu and Cunzhou Ran designed the game, multiplayer failure behavior and checks together. Bob shaped troop interactions, the purchase-and-retry demo, public matchmaking and the cross-browser win check. Cunzhou shaped failure and retry tests, directed the room leaderboard work, and added checks for simultaneous saves and silent connections. Codex helped implement the game, matchmaking and demo scripts. Claude Code helped with the room leaderboard, Ready/Undo/Clear receipts and connection checks. Both agents helped test the game and prepare the slides. The [commit history](https://github.com/Bob-Zhu3/battle-sandbox/commits/main) records the changes.
 - **Reused.** Vite bundles the game, `ws` carries local WebSocket traffic, `sirv` serves the production build, Playwright drives the browser checks, and Node's built-in SQLite backs the local crash check and the hosted-match tests. The [animation credits](third_party/pixelfx/README.md) and [sound credits](src/audio/SOURCES.md) list the sources used. GitHub Pages hosts the public game. The [hosted match service](.openai/hosting.json) keeps matches in a D1 SQLite database.
 
 ## Components
@@ -45,6 +45,20 @@ The playground opens in your browser. Choose **Play modes** for a duel or a free
 `npm run dev` serves the game on loopback only. To serve the production build, run `npm run build` and `npm start`. The Node server defaults to `127.0.0.1:4173` and accepts `HOST` and `PORT`.
 
 ## Checks
+
+For the live demo, run `npm run demo:crash`, `npm run demo:crash -- --control`, then `npm run demo:matchmaking`. Each starts its own server and disposable local database. Use `--headless` after the argument separator to rehearse without stopping at the browser prompts. The [recorded run](docs/evidence/multiplayer.txt) includes both crash points, the missing-receipt control, the new-browser standings, and the test results.
+
+To repeat the database and connection checks separately, run `node --test tests/online-match.test.mjs tests/room-connection.test.mjs tests/matchmaking.test.mjs`. For the single leaderboard race, use `node --test --test-name-pattern="only the winning checkpoint" tests/matchmaking.test.mjs`.
+
+To repeat the [starter comparison](docs/evidence/duel.txt), run these commands from the game repository in PowerShell. They copy the same test into a separate checkout of the original canvas. The first test command exits with a missing simulation module. The second runs the test against the finished game.
+
+```powershell
+git worktree add --detach ../battle-starter project-start
+New-Item -ItemType Directory -Force ../battle-starter/tests | Out-Null
+Copy-Item tests/duel.test.mjs ../battle-starter/tests/duel.test.mjs
+node --test ../battle-starter/tests/duel.test.mjs
+node --test tests/duel.test.mjs
+```
 
 Run `npm run demo:matchmaking` for the matchmaking demo. It pairs Wren and Ibis while a third player waits. It pauses on Wren's one win after a refresh. Press Enter in the terminal to restore Wren's key in a separate browser with empty storage. Press Enter again at the standings to see both free-for-all group sizes. It uses its own local database. Add `-- --headless` to run it unattended.
 
@@ -144,6 +158,18 @@ GitHub Pages serves the game, artwork, and sound. The separate match server save
 A connection loss reserves your seat for 60 seconds. Reopen the match to reclaim your color, gold and current view of the battle. The server keeps running while you are away. Accepted purchases have IDs scoped to the player and round. Retrying a stroke or spell returns the original IDs and charges once. Ready, Undo and Clear share those IDs, so a resent Undo returns its receipt instead of removing another squad. **Leave match** releases the seat immediately. A departure before battle unlocks the other players' formations. During battle, a departed army fights on while another player remains. A link can also die without closing, as when Wi-Fi drops or a laptop sleeps. The local server pings each browser every 10 seconds and cuts a socket that misses a ping, which starts the reservation. During a countdown or battle the server sends a snapshot at least once a second, and every command gets a reply. If an expected message does not arrive for 5 seconds, the browser reconnects and resends.
 
 ## Measuring a crowded field
+
+For the before/after comparison in the slides, run the following from the final checkout after `npm ci`. The fixture places the same mirrored armies every run and uses no random seed. [Recorded browser output](docs/evidence/crowd.txt) includes each revision, frame rate and final world hash. Frame rates depend on the browser and hardware.
+
+```sh
+git worktree add --detach ../battle-crowd-before 93f1d7e
+git worktree add --detach ../battle-crowd-after 07d8b57
+npm ci --prefix ../battle-crowd-before
+npm ci --prefix ../battle-crowd-after
+npm run bench:crowd -- --root ../battle-crowd-before --sim-only
+npm run bench:crowd -- --root ../battle-crowd-before
+npm run bench:crowd -- --root ../battle-crowd-after
+```
 
 `npm run bench:crowd` plays the same two mirrored armies used by the public crowd links. It measures browser animation-frame intervals over ticks 33–152, with one warm-up and three measured fights per army size. The old and new versions produced the same complete simulation-state hashes at tick 152, with 49 and 156 troops alive respectively. The Lancer charge in `1d285ed` later changed both fights (49 and 152 alive), so the benchmark now checks the current hashes in [scripts/crowd-references.mjs](scripts/crowd-references.mjs) and still accepts the earlier pair for `--root` runs of older checkouts.
 

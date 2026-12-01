@@ -1,0 +1,79 @@
+2026-12-01. Public game checkout f956b39. Node v24.22.3, local SQLite, no production data.
+The browser command excerpts start after the build output.
+
+$ npm run demo:crash -- --headless
+1. Crash immediately BEFORE saving
+   Red sent round 1, command 1 (5 Warriors).
+   Killed server PID 31544 before Red received a reply.
+   Restarted PID 35400 from disk: Warriors [], 120 gold, 0 receipt(s).
+   PASS  Red automatically retried round 1, command 1. Both browsers drew Warriors 1–5. Red has 60 gold. One purchase receipt on disk.
+
+2. Crash immediately AFTER saving, before replying
+   Red sent round 1, command 1 (5 Warriors).
+   Killed server PID 17540 before Red received a reply.
+   Restarted PID 35716 from disk: Warriors [1,2,3,4,5], 60 gold, 1 receipt(s).
+   PASS  Red automatically retried round 1, command 1. Both browsers drew Warriors 1–5. Red has 60 gold. One purchase receipt on disk.
+
+Both crash boundaries passed.
+
+$ npm run demo:crash -- --control --headless
+Control run: this server keeps no purchase receipts, so the crash after the save should charge Red twice.
+
+1. Crash immediately BEFORE saving
+   Red sent round 1, command 1 (5 Warriors).
+   Killed server PID 34600 before Red received a reply.
+   Restarted PID 25132 from disk: Warriors [], 120 gold, 0 receipt(s).
+   PASS  Red automatically retried round 1, command 1. Both browsers drew Warriors 1–5. Red has 60 gold. No receipt on disk.
+
+2. Crash immediately AFTER saving, before replying
+   Red sent round 1, command 1 (5 Warriors).
+   Killed server PID 22480 before Red received a reply.
+   Restarted PID 30964 from disk: Warriors [1,2,3,4,5], 60 gold, 0 receipt(s).
+   CONTROL  The identical retry bought a second squad: Warriors 1–10, 0 red gold.
+
+The control reproduced the double charge.
+
+$ npm run demo:matchmaking -- --headless
+Duel: two browsers share a room; the third keeps its place after refresh and cancels.
+Final result: Wren wins. Wren has 1 W / 0 L.
+Original browser after refresh: Wren still has 1 W / 0 L.
+Fresh browser after key recovery: Wren has 1 W / 0 L. Ibis has 0 W / 1 L.
+Free-for-all: three enter after the ten-second window.
+Free-for-all: a fourth player fills the last seat; all four deploy and Ready before combat.
+
+$ node --test tests/online-match.test.mjs tests/room-connection.test.mjs tests/matchmaking.test.mjs
+✔ simultaneous duels pair two distinct identities once, even across retries, duplicate names and tabs (16.3173ms)
+✔ three FFA players get ten seconds for a fourth; an on-time fourth joins, a late one waits (14.9625ms)
+✔ cancel, expiry, refresh and a lost reply do not duplicate or silently re-enroll a queue ticket (9.2132ms)
+✔ a restarted service and a second database connection recover the same FFA tickets and deadline (34.2487ms)
+✔ a matched four-seat room waits for its fourth Ready, and an absent player releases the group (8.518ms)
+✔ cancelling an assigned deployment frees its players and protects the room from a late join (2.8412ms)
+✔ only the winning checkpoint writes a global duel result; refresh and replay count it once (6.3349ms)
+✔ an invite keeps its game directory and shares only the match ID (0.7524ms)
+✔ online invites isolate concurrent games, seats and receipts and survive a lost join or purchase confirmation (7.8613ms)
+✔ control: without the version check the same concurrent purchases lose one player's acknowledged troops (1.4479ms)
+✔ a hosted battle advances with all browsers away and both returning players see the same HP, result and seats (16.8178ms)
+✔ a battle that ends inside two concurrent requests adds one win to the hosted leaderboard (16.9306ms)
+✔ an instance with a slow clock pauses a hosted battle instead of rewinding it, and the reference clock never reports less than a fast one did (4.0277ms)
+✔ an online free-for-all requires three seats, accepts four and keeps a fifth friend out (1.7765ms)
+✔ a hosted Undo resent by a returning player acts once, and so does its Ready (0.9506ms)
+✔ a tab whose link goes silent mid-battle reconnects after the stall limit and rejoins the fight unseen by its opponent (5620.5206ms)
+✔ a quiet link with nothing owed is left alone, and a reply lost on it is noticed and the command resent once (5633.3801ms)
+ℹ tests 17
+ℹ suites 0
+ℹ pass 17
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 11413.0368
+
+$ npm test (summary)
+ℹ tests 182
+ℹ suites 0
+ℹ pass 182
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 27129.3206
