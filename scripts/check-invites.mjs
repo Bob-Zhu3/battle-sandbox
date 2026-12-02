@@ -69,7 +69,7 @@ async function windmillRematch(red,blue) {
   }
   await Promise.all([place(red,[["Towers","Windmill",447,160],["Towers","Prism Tower",460,235],["Mythical","Sandworm",405,71]]),
     place(blue,[["People","Archer",537,160],["Mythical","Iron Golem",552,240],["Towers","Watchpost",495,75]])]);
-  await wait(()=>both.every(p=>p.frames.at(-1)?.world.units.length===6),"six recruits on both fields");
+  await wait(()=>both.every(p=>p.frames.at(-1)?.world.units.length===3),"three private recruits per side");
   await Promise.all(both.map(ready));
   const seen=p=>p.frames.filter(f=>f.round===round && f.phase==="running").some(({world})=>{
     const mill=world.units.find(u=>u.kind==="windmill"),prism=world.units.find(u=>u.kind==="prism"),worm=world.units.find(u=>u.kind==="sandworm");
@@ -92,13 +92,23 @@ try{
   await blue.page.goto(link);await side(blue,"blue");
   const separate=await create(other,"Duel");assert.notEqual(link,separate);
   await Promise.all([draw(red,458,98,243),draw(blue,502,170)]);
-  await wait(()=>[red,blue].every(p=>p.frames.some(f=>f.world.units.length===8)),"both screens receive all eight troops");
-  const formation=p=>p.frames.find(f=>f.world.units.length===8).world.units.map(({id,team,x,y})=>[id,team,x,y]);
-  assert.deepEqual(formation(red),formation(blue));assert.equal(other.frames.at(-1).world.units.length,0);
+  await wait(()=>red.frames.at(-1)?.world.units.length===7 && blue.frames.at(-1)?.world.units.length===1,"each player sees their own opening");
+  const opening=[...red.frames.at(-1).world.units,...blue.frames.at(-1).world.units].map(u=>u.id).sort((a,b)=>a-b);
+  for(const [p,own,rival] of [[red,"red","blue"],[blue,"blue","red"]]) {
+    assert.ok(p.frames.every(f=>f.world.units.every(u=>u.team===own)));
+    assert.equal(await p.page.locator("#"+rival+"-count").textContent(),"?");
+    assert.deepEqual(Object.keys(p.frames.at(-1).gold),[own]);
+  }
+  assert.equal(other.frames.at(-1).world.units.length,0);
   await other.page.getByRole("link",{name:"Leave match"}).click();
   await other.page.waitForURL(home.href);
   await Promise.all([ready(red),ready(blue)]);
   await wait(()=>blue.frames.some(f=>f.world.units.some(u=>u.lastHitTick!=null)),"first hit in the public match",30000);
+  for(const [p,own] of [[red,"red"],[blue,"blue"]]) {
+    const counting=p.frames.filter(f=>f.phase==="countdown");
+    assert.ok(counting.length>0 && counting.every(f=>f.world.units.every(u=>u.team===own)));
+    assert.deepEqual(p.frames.find(f=>f.phase==="running").world.units.map(u=>u.id),opening);
+  }
   const oldToken=blue.joins.at(-1).resumeToken;
   await blue.page.reload();await side(blue,"blue");
   await wait(()=>blue.joins.length>=2,"rejoined the same seat");assert.equal(blue.joins.at(-1).resumeToken,oldToken);
@@ -113,8 +123,8 @@ try{
     for(const [i,team] of ["blue","violet"].entries()){await group[i+1].page.goto(ffa);await side(group[i+1],team);}
     await Promise.all([brush(group[0],"Mythical","Fire Dragon"),brush(group[1],"Towers","Prism Tower"),brush(group[2],"Mythical","Hydra")]);
     await Promise.all([draw(group[0],230,92),draw(group[1],695,109),draw(group[2],190,236)]);
-    await wait(()=>group.every(p=>p.frames.at(-1)?.world.units.length===3),"all three armies deployed");
-    const roster=group[0].frames.at(-1).world.units;
+    await wait(()=>group.every(p=>p.frames.at(-1)?.world.units.length===1),"each free-for-all player sees their own recruit");
+    const roster=group.flatMap(p=>p.frames.at(-1).world.units);
     assert.deepEqual(roster.map(u=>u.kind).sort(),["firedragon","hydra","prism"]);
     const passenger=roster.find(u=>u.kind==="prism").id;
     await Promise.all(group.map(ready));

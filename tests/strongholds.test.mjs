@@ -26,12 +26,12 @@ test("three seconds lock the opening formation; income then buys a live reinforc
   room.place("red", 1, 1, { type: "place-warriors", positions: ten });
   room.place("blue", 1, 1, { type: "place-archers", positions: [{ x: 870, y: 170 }] });
   room.control("red", {type: "ready"}); room.control("blue", {type: "ready"});
-  const opening = structuredClone(room.snapshot(0));
+  const opening = structuredClone(room.world);
   const recruit = {type: "place-archers", positions: [{x: 400, y: 180}]};
   for (let t = 0; t < 180; t++) {
     assert.equal(room.snapshot(t).countdown, 3 - Math.floor(t / 60));
     assert.equal(room.phase, "countdown");
-    assert.deepEqual(structuredClone(room.world), opening.world);
+    assert.deepEqual(structuredClone(room.world), opening);
     assert.deepEqual(room.gold, {red: 0, blue: 112});
     room.advance();
     if (t === 10) assert.match(room.place("red", 1, 2, recruit), /ended/);

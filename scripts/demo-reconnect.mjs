@@ -47,13 +47,11 @@ export async function runBattleReconnect({ openPlayer, move, capture }) {
     await move(player, x, 180);
     await player.page.mouse.down();
     await player.page.mouse.up();
-    await red.page.waitForFunction(team => document.getElementById(team + "-count").textContent === "1", player.team, wait);
+    await player.page.waitForFunction(team => document.getElementById(team + "-count").textContent === "1", player.team, wait);
   }
-  const deployed = red.frames.at(-1);
   const warrior = UNIT_DEFINITIONS.warrior;
   const afterFirst = warrior.maxHp - warrior.damage, afterSecond = afterFirst - warrior.damage;
   const labelsAt = hp => [1,2].map(id => "#"+id+" · "+hp+" HP");
-  checkHealth(deployed, warrior.maxHp);
   await capture(players, "One Warrior on each team", 900);
   await red.page.getByRole("button", { name: "Ready", exact: true }).click();
   await blue.page.getByRole("button", { name: "Ready", exact: true }).click();
@@ -63,6 +61,8 @@ export async function runBattleReconnect({ openPlayer, move, capture }) {
   await blue.page.waitForFunction(labels => window.arenaLabels.join("|") === labels, labelsAt(afterFirst).join("|"), wait);
   const firstHit = links[0].frames.find(f => f.world.units.some(u => u.lastHitTick !== null));
   assert.equal(firstHit.world.tick, 90);
+  const deployed = red.frames.find(f => f.phase === "running");
+  checkHealth(deployed, warrior.maxHp);
   checkHealth(firstHit, afterFirst);
   const wipeTick = firstHit.world.tick + (Math.ceil(warrior.maxHp/warrior.damage)-1)*warrior.cooldownTicks;
   await disconnect();

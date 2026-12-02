@@ -21,6 +21,9 @@ export type ControlAction = { type: "ready" | "undo" | "clear" | "new-round" };
 export type PurchaseCommand = PlacementCommand | {type: SpellType; positions: readonly ArenaPoint[]};
 export type RoomAction = PurchaseCommand | ControlAction;
 export type RoomPhase = "deploy" | "countdown" | "running" | "finished";
+export function formationsHidden(phase: RoomPhase): boolean {
+  return phase === "deploy" || phase === "countdown";
+}
 export interface Seat { connected: boolean; reserved: boolean; ready: boolean }
 export interface Snapshot {
   type: "snapshot";

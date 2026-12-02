@@ -2,7 +2,7 @@ import type { Server } from "node:net";
 import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
 import { WebSocketServer, WebSocket } from "ws";
-import { CLOSE, SNAPSHOT_EVERY, type ServerMessage } from "../src/room-protocol.ts";
+import { CLOSE, formationsHidden, SNAPSHOT_EVERY, type ServerMessage } from "../src/room-protocol.ts";
 import { TICKS_PER_SECOND, type Team } from "../src/simulation.ts";
 import { isMatchId } from "../src/match-link.ts";
 import { isQueueMatch } from "../src/matchmaking-protocol.ts";
@@ -64,8 +64,11 @@ function createMatch(mode: MatchMode, rejoinGraceMs: number, heartbeatMs: number
   let timer: NodeJS.Timeout | undefined;
 
   function publish() {
-    const frame = JSON.stringify(room.snapshot(++revision));
-    for (const socket of players.keys()) if (socket.readyState === WebSocket.OPEN) socket.send(frame);
+    revision++;
+    const shared = formationsHidden(room.phase) ? undefined : JSON.stringify(room.snapshot(revision));
+    for (const [socket, team] of players) {
+      if (socket.readyState === WebSocket.OPEN) socket.send(shared ?? JSON.stringify(room.snapshot(revision, team)));
+    }
   }
 
   function stopClock() {

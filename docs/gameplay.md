@@ -18,6 +18,10 @@ Draw a squad onto the white field and watch it fight. The illustrated row along 
 | Duel (`/room`) | 2 | Your half, or anywhere for a Miner | Destroy the opposing base |
 | Free-for-all (`/ffa`) | 3–4 | Your corner, or anywhere for a Miner | Be the last player with a standing base |
 
+Your opening formation is private in both multiplayer modes. You can see who is ready. The armies appear together when the three-second countdown ends, including any Miners sent across the field.
+
+The bar under a team name shows its base health in multiplayer. Each base starts with 160 HP. In the playground, the bar shows the team's remaining troop HP. The number beside the name counts living units. An opponent's count shows **?** until combat starts.
+
 Pick **People**, **Machines**, **Towers**, **Mythical** or **Spells**, then tap a portrait to arm it. Swipe the row sideways, roll the mouse wheel over it, or use its arrows. Browsing keeps the current brush armed until you pick another portrait. The category and brush are remembered when you reload. Number keys **1–9** select the first nine portraits in the open category, and **0** selects the tenth. In matches, spells unlock when the countdown ends.
 
 Run `npm run demo:sound` and place the blue Cyclops just to the right of the three red troops. Listen for the Archer drawing and loosing, the Lancer's charge shout, the Cyclops lifting its club and the Clown's bottle breaking on the ground. Hurt reactions come from the struck troop's position. A Storm Kirin howls when it discharges. Press **M** or use the speaker button to mute or unmute. [Watch seven encounters with game audio](../media/field-voices.mp4) · [Recording credits](../src/audio/SOURCES.md)

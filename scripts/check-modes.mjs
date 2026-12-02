@@ -649,7 +649,7 @@ async function magicDuel(url) {
     await chooseCard(red.page,"People","Shieldbearer");
     await red.page.mouse.click(...red.point(320,170));await red.waitForUnits(1);
     await chooseCard(blue.page,"Mythical","Cyclops");
-    await blue.page.mouse.click(...blue.point(675,170));await blue.waitForUnits(2);
+    await blue.page.mouse.click(...blue.point(675,170));await blue.waitForUnits(1);
     const panel=blue.page.getByRole("region",{name:"Troops and spells"});
     await panel.getByRole("tab",{name:"Spells",exact:true}).click();
     assert.equal(await panel.getByRole("button",{name:"Meteor",exact:true}).isEnabled(),false);
@@ -698,7 +698,7 @@ async function weatherDuel(url) {
     await chooseCard(red.page,"People","Archer");
     await red.page.mouse.click(...red.point(235,170));await red.waitForUnits(1);
     await chooseCard(blue.page,"Towers","Bell Tower");
-    await blue.page.mouse.click(...blue.point(828,178));await blue.waitForUnits(2);
+    await blue.page.mouse.click(...blue.point(828,178));await blue.waitForUnits(1);
     await Promise.all(players.map(p=>p.page.getByRole("tab",{name:"Spells"}).click()));
     for(const name of ["Freeze","Lightning","Rage"])assert.equal(await red.page.getByRole("button",{name,exact:true}).isEnabled(),false);
     await Promise.all(players.map(p=>p.page.getByRole("button",{name:"Ready",exact:true}).click()));
@@ -746,7 +746,7 @@ async function siegeDuel(url) {
       [blue,"Watchpost",545,179],[blue,"Bell Tower",500,97]];
     for(const [i,[player,name,x,y]] of formation.entries()) {
       await chooseCard(player.page,"Towers",name);
-      await player.page.mouse.click(...player.point(x,y));await player.waitForUnits(i+1);
+      await player.page.mouse.click(...player.point(x,y));await player.waitForUnits(formation.slice(0,i+1).filter(([owner])=>owner===player).length);
     }
     assert.equal(Number(await red.page.locator("#gold-balance").textContent()),50);
     await red.page.getByRole("tab",{name:"Spells"}).click();
@@ -794,10 +794,10 @@ async function stormDuel(url) {
     await chooseCard(red.page,"Mythical","Storm Kirin");
     await red.page.mouse.click(...red.point(438,165));await red.waitForUnits(1);
     await chooseCard(blue.page,"People","Lancer");
-    await blue.page.mouse.click(...blue.point(666,165));await blue.waitForUnits(2);
+    await blue.page.mouse.click(...blue.point(666,165));await blue.waitForUnits(1);
     await chooseCard(blue.page,"Towers","Watchpost");
     for(const [i,x] of [660,716,772].entries()) {
-      await blue.page.mouse.click(...blue.point(x,190));await blue.waitForUnits(3+i);
+      await blue.page.mouse.click(...blue.point(x,190));await blue.waitForUnits(2+i);
     }
     await Promise.all([red,blue].map(p=>p.page.getByRole("button",{name:"Ready",exact:true}).click()));
     const deadline=Date.now()+10000;
@@ -836,10 +836,10 @@ async function turncoatDuel(url) {
     await red.page.mouse.click(...red.point(700,245));await red.waitForUnits(1);
     await chooseCard(red.page,"Mythical","Witch");await red.page.mouse.click(...red.point(445,105));await red.waitForUnits(2);
     await chooseCard(red.page,"Mythical","Zombie");await red.page.mouse.click(...red.point(462,270));await red.waitForUnits(3);
-    await blue.page.getByRole("button",{name:"Archer",exact:true}).click();await blue.page.mouse.click(...blue.point(488,270));await blue.waitForUnits(4);
-    await chooseCard(blue.page,"People","Shieldbearer");await blue.page.mouse.click(...blue.point(516,105));await blue.waitForUnits(5);
+    await blue.page.getByRole("button",{name:"Archer",exact:true}).click();await blue.page.mouse.click(...blue.point(488,270));await blue.waitForUnits(1);
+    await chooseCard(blue.page,"People","Shieldbearer");await blue.page.mouse.click(...blue.point(516,105));await blue.waitForUnits(2);
     await chooseCard(blue.page,"Towers","Watchpost");await blue.page.mouse.click(...blue.point(585,92));
-    await Promise.all(players.map(p=>p.waitForUnits(6)));
+    await Promise.all(players.map(p=>p.waitForUnits(3)));
     const destination=red.frames.at(-1).world.units[0].tunnel;
     assert.deepEqual([destination.toX,destination.toY].map(Math.round),[700,245]);
     await Promise.all(players.map(p=>p.page.getByRole("button",{name:"Ready",exact:true}).click()));
@@ -893,11 +893,13 @@ async function match(url,size) {
       await player.page.waitForFunction(()=>document.querySelector("#gold-balance").textContent==="100");
     }
     const expected=TEAMS.slice(0,size);
-    const allPlaced=frame=>frame?.phase==="deploy" && frame.world.units.length===size*2;
-    await Promise.all(players.map(p=>p.waitForUnits(size*2)));
-    assert.ok(players.every(p=>allPlaced(p.frames.at(-1))));
-    const deploy=players.at(-1).frames.at(-1);
-    for (const player of players) assert.deepEqual(player.frames.at(-1),deploy);
+    await Promise.all(players.map(p=>p.waitForUnits(2)));
+    for (const player of players) {
+      const {world,gold,phase}=player.frames.at(-1),team=player.joins[0].team;
+      assert.equal(phase,"deploy");assert.ok(world.units.every(u=>u.team===team));
+      assert.deepEqual(gold,{[team]:100});
+      for (const other of expected.filter(t=>t!==team)) assert.equal(await player.page.locator("#"+other+"-count").textContent(),"?");
+    }
     await picture(players.at(-1).page,"ffa-"+size+"-deployment");
     await Promise.all(players.slice(0,-1).map(p=>p.page.getByRole("button",{name:"Ready",exact:true}).click()));
     assert.equal(first.frames.at(-1).phase,"deploy");
@@ -907,6 +909,9 @@ async function match(url,size) {
     const countdown=first.frames.filter(f=>f.phase==="countdown");
     assert.deepEqual([...new Set(countdown.map(f=>f.countdown))],[3,2,1]);
     assert.ok(countdown.every(f=>f.world.tick===0));
+    const deploy=first.frames.find(f=>f.phase==="running");
+    assert.equal(deploy.world.units.length,size*2);
+    for(const p of players) assert.deepEqual(p.frames.find(f=>f.phase==="running"),deploy);
     if (size===3) {
       const returning=players[2];
       await returning.page.reload({waitUntil:"domcontentloaded"});

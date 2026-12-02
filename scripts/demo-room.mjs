@@ -110,8 +110,8 @@ function move(player, x, y) {
 }
 
 async function counts(players, n) {
-  await Promise.all(players.map(p => p.page.waitForFunction(n =>
-    ["red","blue"].every(team => Number(document.getElementById(team + "-count").textContent) === n), n)));
+  await Promise.all(players.map(p => p.page.waitForFunction(([own, n]) =>
+    ["red","blue"].every(team => document.getElementById(team + "-count").textContent === (team === own ? String(n) : "?")), [p.team, n])));
 }
 
 async function drawTogether(players, kind, xs, before) {
@@ -126,12 +126,13 @@ async function drawTogether(players, kind, xs, before) {
   // Both pointer gestures are still open. A new squad is private until release.
   assert.ok(players.every(p => p.frames.at(-1).world.units.length === before));
   if (kind === "archer") {
-    // A committed opponent stroke arrives while Blue still holds its pointer.
+    // Red commits while Blue still holds the pointer. Both gestures retain their own coordinates.
     await players[0].page.mouse.up();
-    await players[1].page.waitForFunction(() => document.querySelector("#red-count").textContent === "10");
+    await players[0].page.waitForFunction(() => document.querySelector("#red-count").textContent === "10");
+    assert.equal(await players[1].page.locator("#red-count").textContent(), "?");
     await players[1].page.mouse.up();
   } else await Promise.all(players.map(p => p.page.mouse.up()));
-  await counts(players, before / 2 + 5);
+  await counts(players, before + 5);
   await capture(players, "Both windows show the committed squads", 850);
 }
 
@@ -161,25 +162,25 @@ async function runBattleDemo() {
   await counts(players, 0);
   await capture(players, "Red and Blue join the same room", 650);
   await drawTogether(players, "warrior", [360,600], 0);
-  await drawTogether(players, "archer", [288,672], 10);
+  await drawTogether(players, "archer", [288,672], 5);
 
   const deployed = red.frames.at(-1);
-  assert.deepEqual(deployed, blue.frames.at(-1));
-  const units = deployed.world.units.map(({id,team,kind,x,y}) => ({id,team,kind,x,y}));
+  const openings = players.flatMap(p => p.frames.at(-1).world.units);
+  const units = openings.sort((a,b) => a.id-b.id).map(({id,team,kind,x,y}) => ({id,team,kind,x,y}));
   assert.equal(new Set(units.map(u => u.id)).size, 20);
   for (const [index, team] of teams.entries()) {
     for (const [kind, xs] of [["warrior",[360,600]],["archer",[288,672]]]) {
       const squad=units.filter(u => u.team === team && u.kind === kind);
       assert.equal(squad.length,5);
       // Browser pointer coordinates have subpixel rounding on a resized canvas.
-      // The two clients' complete authoritative snapshots are compared exactly above.
+      // The original placements are compared with both clients' first combat frame below.
       squad.forEach((unit,i) => {
         assert.ok(Math.abs(unit.x-xs[index])<.0001 && Math.abs(unit.y-(120+24*i))<.0001);
         if (i) assert.ok(Math.abs(unit.y-squad[i-1].y-24)<1e-8);
       });
     }
   }
-  await Promise.all(players.map(p => checkCanvas(p, units)));
+  await Promise.all(players.map(p => checkCanvas(p, units.filter(u => u.team === p.team))));
   const presses = await Promise.all(players.map(p => p.page.evaluate(() => window.roomDemoPresses)));
   for (const events of presses) {
     assert.deepEqual(events.map(e => e.type), ["pointerdown","pointerup","pointerdown","pointerup"]);
@@ -211,7 +212,9 @@ async function runBattleDemo() {
   }
   await Promise.all(players.map(p => p.page.waitForFunction(() => document.querySelector("#match-state").textContent === "Finished", null, { timeout: 25_000 })));
   await capture(players, "Both browsers receive the same final tick", 900);
-  const shared = p => p.frames.filter(f => f.revision >= deployed.revision);
+  const shared = p => p.frames.filter(f => f.phase === "running" || f.phase === "finished");
+  const revealed = shared(red)[0];
+  assert.deepEqual(revealed.world.units.map(({id,team,kind,x,y}) => ({id,team,kind,x,y})), units);
   assert.deepEqual(shared(red), shared(blue));
   assert.ok(shared(red).some(f => f.phase === "running" && f.world.arrows.length));
   assert.deepEqual(players.flatMap(p => p.errors), []);
@@ -222,7 +225,7 @@ async function runBattleDemo() {
     reinforcements, bases: end.world.bases.map(({ team, hp }) => ({ team, hp })), gold: end.gold,
     viewports: players.map(({team,width,height}) => ({team,width,height})),
     gestureOverlapMs: { warrior: overlapMs[0], archer: overlapMs[1] },
-    deploymentRevision: deployed.revision, units, paintedInBothCanvases: units.length,
+    deploymentRevision: deployed.revision, units, visibleAtReveal: units.length,
     identicalSnapshotsCompared: shared(red).length, finalTick: end.world.tick, outcome: end.outcome,
   };
   if (output) {
@@ -234,7 +237,7 @@ async function runBattleDemo() {
     await red.page.getByRole("button", { name: "New round" }).click();
     await counts(players, 0);
     assert.deepEqual(red.frames.at(-1).world, { tick: 0, units: [], arrows: [], bases: deployed.world.bases });
-    assert.deepEqual(red.frames.at(-1), blue.frames.at(-1));
+    assert.deepEqual(red.frames.at(-1).world, blue.frames.at(-1).world);
     console.log("Both windows are open on a fresh round at " + url);
     await Promise.all(players.map(p => p.page.waitForEvent("close", { timeout: 0 })));
   }

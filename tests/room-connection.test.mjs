@@ -99,7 +99,7 @@ test("a tab whose link goes silent mid-battle reconnects after the stall limit a
   await until(() => blue.messages.some(e => e.type === "joined"), "Blue's seat");
   send(place(300));
   blue.command(1, place(660));
-  await until(() => red.snapshots.at(-1)?.world.units.length === 2, "both squads");
+  await until(() => red.snapshots.at(-1)?.world.units.length === 1 && blue.messages.some(e => e.type === "placement-ack"), "both purchases");
   blue.command(2, { type: "ready" });
   send({ type: "ready" });
   await until(() => red.snapshots.at(-1)?.phase === "running", "the battle");
@@ -137,8 +137,10 @@ test("a quiet link with nothing owed is left alone, and a reply lost on it is no
   // Red's purchase reaches the server, but its receipt and the new snapshot do not reach Red.
   links[0].up = true;
   const sent = performance.now();
+  const priorRevision = red.snapshots.at(-1).revision;
   send(place(300));
-  await until(() => blue.messages.some(e => e.type === "snapshot" && e.world.units.length === 1), "the purchase");
+  const notice = await until(() => blue.messages.find(e => e.type === "snapshot" && e.revision > priorRevision), "the room update");
+  assert.deepEqual(notice.world.units, []);
   const dropped = await until(() => red.states.find(s => s.value === "reconnecting"), "the lost reply to be noticed");
   const noticed = dropped.at - sent;
   assert.ok(noticed > STALL_MS && noticed < 2 * STALL_MS, "noticed after " + Math.round(noticed) + " ms");

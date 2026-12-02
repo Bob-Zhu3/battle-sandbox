@@ -5,7 +5,7 @@ import { createField, element } from "./field.ts";
 import { drawArena } from "./renderer.ts";
 import { castHint, SPELLS } from "./spells.ts";
 import { connectRoom, type ConnectionState } from "./room-connection.ts";
-import type { RoomAction, Snapshot, World } from "./room-protocol.ts";
+import { formationsHidden, type RoomAction, type Snapshot, type World } from "./room-protocol.ts";
 import { matchCues } from "./sound-events.ts";
 import { bountyFor } from "./transformations.ts";
 import { UNIT_DEFINITIONS, placementKind, type RecruitKind } from "./units.ts";
@@ -147,7 +147,7 @@ function updateInterface() {
   element("countdown-number").textContent = String(snap?.countdown ?? 3);
   guide.hidden = !closed && !!snap && (!deploy || !!(snap.world.units.length || draft.length));
   heading.textContent = closed ? (link === "full" ? "Match unavailable" : link === "expired" ? "Seat expired" : "Seat open in another tab") : !snap ? "Joining match" : "Deploy in the " + camp;
-  instructions.textContent = closed ? notice || "Join again for an open seat." : !snap ? "Connecting to the field…" : "Draw your army, then press Ready. Keep your base standing.";
+  instructions.textContent = closed ? notice || "Join again for an open seat." : !snap ? "Connecting to the field…" : "Draw your army, then press Ready. Rivals see it when the countdown ends.";
   let status = "";
   if (deploy && snap) {
     const missing = Math.max(0, (snap.names ? Object.keys(snap.names).length : match.minimum) - roster.length);
@@ -243,7 +243,7 @@ const connection = connectRoom(mode, {
     }
     const visible = match.teams.filter(side => (!event.names || event.names[side] !== undefined) &&
       (event.phase === "deploy" || event.world.bases?.some(b => b.team === side)));
-    field.updateScore(event.world, visible);
+    field.updateScore(event.world, visible, formationsHidden(event.phase) ? team : undefined);
     paint(); updateInterface();
   },
 });

@@ -64,7 +64,7 @@ export function createField(mode?: MatchMode) {
     count: element(side + "-count"), bar: element(side + "-bar"),
   }));
   const tick = element("tick");
-  function updateScore(world: World, visible = sides) {
+  function updateScore(world: World, visible = sides, privateTo?: Team) {
     tick.textContent = String(world.tick).padStart(3, "0");
     for (const display of health) {
       const army = world.units.filter(u => u.team === display.side);
@@ -72,15 +72,19 @@ export function createField(mode?: MatchMode) {
       const hp = living.reduce((sum, u) => sum + u.hp, 0);
       const max = army.reduce((sum, u) => sum + maxHealth(u), 0);
       display.score.hidden = !visible.includes(display.side) || (!mode && !living.length);
-      display.count.textContent = String(living.length);
+      const concealed = privateTo !== undefined && privateTo !== display.side;
+      display.count.textContent = concealed ? "?" : String(living.length);
+      display.hp.parentElement!.hidden = concealed;
       display.hp.textContent = String(hp); display.max.textContent = String(max);
       const counts = new Map<string, number>();
       for (const unit of living) counts.set(unit.kind, (counts.get(unit.kind) ?? 0) + 1);
       const roster = UNIT_KINDS.filter(kind => counts.has(kind)).map(kind => UNIT_DEFINITIONS[kind].name + " " + counts.get(kind));
-      const summary = [living.length + " of " + army.length + " alive", ...roster, hp + "/" + max + " HP"].join(" · ");
       const base = world.bases?.find(base => base.team === display.side);
+      const barLabel = base ? "Base health " + base.hp + "/" + BASE_HP + " HP" : "Army health " + hp + "/" + max + " HP";
+      const summary = concealed ? "Army hidden until battle starts" : [living.length + " of " + army.length + " alive", ...roster].join(" · ");
       if (base) display.score.dataset.baseHp = String(base.hp);
-      display.score.setAttribute("aria-description",summary+(base ? " · Base " + base.hp + "/" + BASE_HP + " HP" : ""));
+      else delete display.score.dataset.baseHp;
+      display.score.setAttribute("aria-description", concealed && !base ? summary : barLabel + " · " + summary);
       display.bar.style.transform = "scaleX(" + (base ? base.hp / BASE_HP : max ? hp / max : 0) + ")";
     }
   }

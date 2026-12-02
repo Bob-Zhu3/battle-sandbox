@@ -73,6 +73,7 @@ test("the floor has a bounded history and Undo and Clear also work after a cast 
 
 test("a room reopened from an older version drops retired ground marks before its first snapshot",()=>{
   const checkpoint=new Room().checkpoint(1);
+  checkpoint.state.phase="running";
   const world=checkpoint.state.world;
   world.tick=305;
   world.marks=["wormhole","meteor","freeze","lightning"].map((kind,id)=>({kind,id,team:"red",x:410,y:160,startTick:100}));

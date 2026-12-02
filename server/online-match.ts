@@ -115,12 +115,14 @@ export async function exchange(store: MatchStore, mode: MatchMode, id: string, i
       clock = Math.max(clock,wall);
       const side = room.sides.find(team => leases[team]?.client === client);
       const lease = side && leases[side];
+      let viewer = side;
       if (op === "join" && record(hello)) {
         const joined = assigned ? room.join(undefined,[],assigned.team) : lease && side ? room.join(lease.token) :
           room.join(hello.resumeToken as string | undefined,hello.remembered as string[] | undefined);
         if (!joined) return hello.resumeToken !== undefined ? error("Your seat reservation has ended.",CLOSE.expired) :
           error(room.phase === "deploy" ? "All seats are taken." : "This round is already under way.",CLOSE.full);
         leases[joined.team] = {client,token:joined.resumeToken,seen:now,seq:lease?.seq ?? 0};
+        viewer = joined.team;
         result.events.push(joined); revision++; dirty = true;
       } else if (!lease || !side) {
         return op === "disconnect" || op === "leave" ? empty() : error("This connection no longer holds the seat.",CLOSE.replaced);
@@ -145,7 +147,7 @@ export async function exchange(store: MatchStore, mode: MatchMode, id: string, i
         lease.seen = now;
       }
       if (op === "sync" || op === "join") {
-        if (input.after !== revision || op === "join") result.events.push(room.snapshot(revision));
+        if (input.after !== revision || op === "join") result.events.push(room.snapshot(revision, viewer));
       }
     }
     if (!dirty && !(wasActive && (clock-start >= 45 || !active(room)))) return result;

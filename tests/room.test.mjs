@@ -249,9 +249,10 @@ test("deployment survives a lost five-Warrior receipt and retries return the ori
   red.send(1, 1, stroke);
   const held = await blue.wait(e => e.type === "snapshot" && e.seats.red.reserved);
   assert.deepEqual([held.round, held.world.tick, held.phase, held.seats.red.connected], [1, 0, "deploy", false]);
-  const ids = held.world.units.map(u => u.id);
+  assert.deepEqual(held.world.units, []);
+  assert.deepEqual(held.gold, {blue:120});
+  const ids = dropped.unitIds;
   assert.deepEqual(ids, [1, 2, 3, 4, 5]);
-  assert.deepEqual(dropped.unitIds, ids);
   assert.equal(red.messages.some(e => e.type === "placement-ack"), false);
   const newcomer = client(url);
   assert.equal((await once(newcomer.socket, "close"))[0], CLOSE.full);
@@ -263,8 +264,15 @@ test("deployment survives a lost five-Warrior receipt and retries return the ori
   again.send(1, 1, { type: "ready" }); // A fresh snapshot from the server after the retry.
   const done = e => e.type === "snapshot" && e.seats.red.ready;
   const [a, b] = await Promise.all([again.wait(done), blue.wait(done)]);
-  assert.deepEqual(a, b);
-  assert.deepEqual(a.world, held.world);
+  assert.deepEqual(b.world, held.world);
+  assert.deepEqual(a.world.units.map(u => u.id), ids);
+  assert.equal(a.gold.red, 60);
+  blue.send(1, 1, place(at(720)));
+  blue.send(1, 1, {type:"ready"});
+  const live = e => e.type === "snapshot" && e.phase === "running";
+  const [reveal, other] = await Promise.all([again.wait(live), blue.wait(live)]);
+  assert.deepEqual(reveal, other);
+  assert.deepEqual(reveal.world.units.filter(u => u.team === "red").map(u => u.id), ids);
   assert.deepEqual([a.round, a.phase, a.world.tick], [1, "deploy", 0]);
 });
 
@@ -287,10 +295,10 @@ test("an Undo whose confirmation was lost is resent after reconnecting and remov
   await blue.wait(e => e.type === "joined");
   red.send(1, 1, place(at(120)));
   red.send(2, 1, place(at(240), at(264)));
-  await blue.wait(e => e.type === "snapshot" && e.world.units.length === 3);
+  await red.wait(e => e.type === "snapshot" && e.world.units.length === 3);
   red.command(3, 1, { type: "undo" });
   const held = await blue.wait(e => e.type === "snapshot" && e.seats.red.reserved);
-  assert.deepEqual(held.world.units.map(u => u.id), [1]);
+  assert.deepEqual(held.world.units, []);
   assert.deepEqual(lost.held.event, { type: "command-ack", round: 1, commandId: 3 });
 
   const again = client(url, { resumeToken: seat.resumeToken });
@@ -300,7 +308,8 @@ test("an Undo whose confirmation was lost is resent after reconnecting and remov
   again.command(4, 1, { type: "ready" });
   const done = e => e.type === "snapshot" && e.seats.red.ready;
   const [a, b] = await Promise.all([again.wait(done), blue.wait(done)]);
-  assert.deepEqual(a, b);
+  assert.deepEqual(b.world.units, []);
+  assert.equal(b.gold.red, undefined);
   assert.deepEqual(a.world.units.map(u => u.id), [1], "Warrior 1 survives the resent Undo");
   assert.equal(a.gold.red, 108);
   assert.deepEqual(again.messages.filter(e => e.type === "error"), []);
@@ -315,7 +324,7 @@ test("a Ready whose confirmation was lost returns its receipt, and both players 
   await blue.wait(e => e.type === "joined");
   red.send(1, 1, place(at(300)));
   blue.send(1, 1, place(at(660)));
-  await blue.wait(e => e.type === "snapshot" && e.world.units.length === 2);
+  await blue.wait(e => e.type === "snapshot" && e.world.units.length === 1);
   blue.command(2, 1, { type: "ready" });
   await blue.wait(e => e.type === "command-ack");
   red.command(2, 1, { type: "ready" });
@@ -327,7 +336,9 @@ test("a Ready whose confirmation was lost returns its receipt, and both players 
   const again = client(url, { resumeToken: seat.resumeToken });
   await again.wait(e => e.type === "joined");
   const back = await again.wait(e => e.type === "snapshot");
-  assert.notEqual(back.phase, "deploy");
+  assert.equal(back.phase, "countdown");
+  assert.deepEqual(back.world.units.map(u => u.team), ["red"]);
+  assert.deepEqual(counting.world.units.map(u => u.team), ["blue"]);
   again.command(2, 1, { type: "ready" });
   assert.deepEqual(await again.wait(e => e.type === "command-ack"), lost.held.event);
   const running = await again.wait(e => e.type === "snapshot" && e.phase === "running");
@@ -348,7 +359,7 @@ test("a superseded connection cannot release a seat, and expiry invalidates its 
   assert.deepEqual(await replacement.wait(e => e.type === "joined"), seat);
   assert.equal((await closed)[0], CLOSE.replaced);
   replacement.send(1, 1, place(at(300)));
-  await blue.wait(e => e.type === "snapshot" && e.world.units.length === 1 && e.seats.red.connected);
+  await replacement.wait(e => e.type === "snapshot" && e.world.units.length === 1 && e.seats.red.connected);
   replacement.socket.terminate();
   await blue.wait(e => e.type === "snapshot" && e.seats.red.reserved && e.round === 1);
   const expired = await blue.wait(e => e.type === "snapshot" && e.round === 2);
@@ -407,12 +418,12 @@ test("a tab that floods the room is cut off after its allowance, and its return 
   const held = await blue.wait(e => e.type === "snapshot" && e.seats.red.reserved, seen);
   const changes = blue.messages.slice(seen).filter(e => e.type === "snapshot" && !e.seats.red.reserved);
   assert.equal(changes.length, served.length, "Blue received a snapshot only for the commands served");
-  assert.equal(held.world.units.length, served.length % 2);
+  assert.deepEqual(held.world.units, []);
   assert.equal(blue.socket.readyState, WebSocket.OPEN);
 
   // A reconnect resends its unconfirmed commands together. A full allowance of 40 is served.
   const back = client(url, { resumeToken: seat.resumeToken });
-  await back.wait(e => e.type === "snapshot");
+  assert.equal((await back.wait(e => e.type === "snapshot")).world.units.length, served.length % 2);
   await delay(100); // The message spent on the join refills.
   for (let id = 201; id <= 240; id += 2) {
     back.send(id, 1, place(at(240)));
@@ -432,9 +443,9 @@ test("Blue misses a hit while disconnected, rejoins the live duel, and gets the 
   assert.equal(seat.team, "blue");
   const { round } = await red.wait(e => e.type === "snapshot" && e.seats.blue.connected);
   red.send(1, round, place(at(325)));
-  await blue.wait(e => e.type === "snapshot" && e.world.units.length === 1);
+  await red.wait(e => e.type === "snapshot" && e.world.units.length === 1);
   blue.send(1, round, place(at(640)));
-  await red.wait(e => e.type === "snapshot" && e.world.units.length === 2);
+  await blue.wait(e => e.type === "snapshot" && e.world.units.length === 1);
   red.send(1, round, { type: "ready" });
   blue.send(1, round, { type: "ready" });
 
@@ -474,7 +485,7 @@ test("Blue misses a hit while disconnected, rejoins the live duel, and gets the 
   assert.deepEqual(returned.messages.filter(shared), red.messages.filter(shared));
 });
 
-test("two WebSockets receive the same deployment, authoritative battle ticks and the base result", async (t) => {
+test("two WebSockets see private openings, then share the authoritative battle and base result", async (t) => {
   const url = await serve(t);
   const red = client(url);
   assert.equal((await red.wait(e => e.type === "joined")).team, "red");
@@ -487,9 +498,11 @@ test("two WebSockets receive the same deployment, authoritative battle ticks and
   const { round } = connected;
   red.send(1, round, place(at(460,168),at(460,192)));
   blue.send(1, round, place(at(500)));
-  const placed = e => e.type === "snapshot" && e.phase === "deploy" && e.world.units.length === 3;
-  const [a, b] = await Promise.all([red.wait(placed), blue.wait(placed)]);
-  assert.deepEqual(a, b);
+  const placed = n => e => e.type === "snapshot" && e.phase === "deploy" && e.world.units.length === n;
+  const [a, b] = await Promise.all([red.wait(placed(2)), blue.wait(placed(1))]);
+  assert.deepEqual(a.world.units.map(u => u.team), ["red","red"]);
+  assert.deepEqual(b.world.units.map(u => u.team), ["blue"]);
+  assert.deepEqual(a.world.bases, b.world.bases);
 
   red.send(1, round, place(at(200)));
   await red.wait(e => e.type === "error" && e.message.includes("different stroke"));
@@ -508,9 +521,14 @@ test("two WebSockets receive the same deployment, authoritative battle ticks and
   assert.equal(endA.world.bases[1].hp, 0);
   assert.deepEqual(endA.wins, { red: 1, blue: 0 });
 
-  const frames = red.messages.filter(e => e.type === "snapshot" && e.phase !== "deploy");
+  for (const [peer, team] of [[red, "red"], [blue, "blue"]]) {
+    const opening = peer.messages.filter(e => e.type === "snapshot" && (e.phase === "deploy" || e.phase === "countdown"));
+    assert.ok(opening.some(e => e.countdown === 1));
+    assert.ok(opening.every(e => e.world.units.every(u => u.team === team) && Object.keys(e.gold).join() === team));
+  }
+  const frames = red.messages.filter(e => e.type === "snapshot" && (e.phase === "running" || e.phase === "finished"));
   assert.ok(frames.length > 10);
-  let expected = createBattle(a.world.units);
+  let expected = createBattle([...a.world.units, ...b.world.units].sort((x,y) => x.id - y.id));
   expected.bases = structuredClone(a.world.bases);
   for (const frame of frames) {
     while (expected.tick < frame.world.tick) expected = stepBattle(expected);
@@ -520,7 +538,7 @@ test("two WebSockets receive the same deployment, authoritative battle ticks and
   red.send(4, round, { type: "new-round" });
   const next = await blue.wait(e => e.type === "snapshot" && e.round === round + 1);
   assert.deepEqual(next.world, { tick: 0, units: [], arrows: [], bases: a.world.bases });
-  assert.deepEqual(next.gold, connected.gold);
+  assert.deepEqual(next.gold, {blue:120});
   assert.deepEqual(next.wins, { red: 1, blue: 0 });
   blue.send(3, round, { type: "ready" });
   await blue.wait(e => e.type === "error" && e.message.includes("round has ended"));

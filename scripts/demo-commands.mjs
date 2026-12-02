@@ -75,11 +75,11 @@ export async function runCommandRetry({ openPlayer, move, checkCanvas, capture, 
   await seat(blue, "Drawing");
   await red.page.waitForFunction(() => document.querySelector("#blue-seat").textContent === "Drawing", null, timeout);
   await stroke(red, 312, [120, 144, 168]);
-  await count(blue, 3);
+  await count(red, 3);
   await stroke(blue, 648, [132, 156]);
-  await red.page.waitForFunction(() => document.querySelector("#blue-count").textContent === "2", null, timeout);
+  await blue.page.waitForFunction(() => document.querySelector("#blue-count").textContent === "2", null, timeout);
   await stroke(red, 264, [120, 144]);
-  await count(blue, 5);
+  await count(red, 5);
   console.log("1. Red draws two squads: Warriors 1–3, then Warriors 6–7 after Blue's 4–5.");
   await capture(players, "Red has two squads", 700);
 
@@ -89,19 +89,19 @@ export async function runCommandRetry({ openPlayer, move, checkCanvas, capture, 
   await red.page.locator("#undo").click();
   try {
     await seat(blue, "Reconnecting");
-    await count(blue, 3);
+    await count(blue, "?");
     await red.page.waitForFunction(() => document.querySelector("#match-state").textContent === "Reconnecting", null, timeout);
     const undo = { round: 1, commandId: 3, action: { type: "undo" } };
     assert.deepEqual(droppedAck, { type: "command-ack", round: 1, commandId: 3 });
     assert.deepEqual(sent.map(s => s.message), [undo]);
     assert.deepEqual(await pending(red.page), [undo], "Red saved its Undo before sending it");
-    assert.deepEqual(units(blue.frames.at(-1)).filter(u => u.team === "red").map(u => u.id), [1, 2, 3]);
-    console.log("2. The server undid Warriors 6–7. Red's confirmation was lost. Blue sees three red Warriors.");
+    assert.deepEqual(units(blue.frames.at(-1)).map(u => u.id), [4, 5]);
+    console.log("2. The server undid Warriors 6–7. Red's confirmation was lost. Blue sees only its own two Warriors.");
     await capture(players, "Undo applied, confirmation lost", 1500);
     if (headed) await delay(1200);
   } finally { firstReturn.resolve(); }
   await red.page.waitForFunction(() => JSON.parse(sessionStorage.getItem("battle-room.session.v1")).pending.length === 0, null, timeout);
-  await Promise.all(players.map(p => count(p, 3)));
+  await Promise.all([count(red, 3), count(blue, "?")]);
   assert.deepEqual(sent.map(s => s.connection), [1, 2]);
   assert.deepEqual(sent[1].message, sent[0].message, "the returning tab resent the identical Undo");
   assert.deepEqual(delivered.map(d => d.event), [droppedAck], "the resent Undo returned the stored receipt");
@@ -133,9 +133,12 @@ export async function runCommandRetry({ openPlayer, move, checkCanvas, capture, 
 
   const phases = blue.frames.map(f => f.phase);
   assert.equal(phases.filter((phase, i) => phase === "countdown" && phases[i - 1] === "deploy").length, 1, "one countdown began");
-  const started = blue.frames.find(f => f.phase === "countdown");
+  const counting = blue.frames.find(f => f.phase === "countdown");
+  assert.deepEqual(Object.keys(counting.gold), ["blue"]);
+  assert.deepEqual(units(counting).map(u => u.id), [4,5]);
   await red.page.waitForFunction(() => Number(document.querySelector("#tick").textContent) > 0, null, timeout);
-  assert.deepEqual(redSnapshots.find(f => f.revision === started.revision), started, "both browsers saw the same countdown frame");
+  const started = blue.frames.find(f => f.phase === "running");
+  assert.deepEqual(redSnapshots.find(f => f.revision === started.revision), started, "both browsers received the same opening field");
   assert.deepEqual(units(started).filter(u => u.team === "red").map(u => u.id), [1, 2, 3]);
   assert.equal(started.gold.red, 84);
   for (const p of players) {
@@ -148,6 +151,6 @@ export async function runCommandRetry({ openPlayer, move, checkCanvas, capture, 
   return { players, proof: {
     commands: sent.map(({ connection, message }) => ({ connection, ...message })),
     droppedConfirmation: droppedAck, droppedRequest, receipts: delivered.map(d => d.event),
-    connections, countdownRevision: started.revision, redUnits: units(started).filter(u => u.team === "red"), gold: started.gold,
+    connections, countdownRevision: counting.revision, redUnits: units(started).filter(u => u.team === "red"), gold: started.gold,
   } };
 }

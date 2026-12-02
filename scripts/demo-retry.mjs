@@ -46,7 +46,7 @@ export async function runRetryDemo({ openPlayer, move, checkCanvas, capture, hea
   const units = frame => frame.world.units.map(({ id, team, kind, x, y }) => ({ id, team, kind, x, y }));
   const timeout = { timeout: 10_000 };
   await red.page.waitForFunction(() => document.querySelector("#blue-seat").textContent === "Drawing", null, timeout);
-  console.log("1. Red draws one 96-unit stroke. Blue watches.");
+  console.log("1. Red draws a private 96-unit stroke.");
   await red.page.getByRole("button", { name: "Warrior", exact: true }).click();
   await move(red, points[0].x, points[0].y);
   await red.page.mouse.down();
@@ -59,18 +59,18 @@ export async function runRetryDemo({ openPlayer, move, checkCanvas, capture, hea
 
   try {
     await blue.page.waitForFunction(() => document.querySelector("#red-seat").textContent === "Reconnecting" &&
-      document.querySelector("#red-count").textContent === "5", null, timeout);
+      document.querySelector("#red-count").textContent === "?", null, timeout);
     await red.page.waitForFunction(() => document.querySelector("#match-state").textContent === "Reconnecting", null, timeout);
     held = blue.frames.at(-1);
     assert.deepEqual([held.round, held.phase, held.world.tick, held.seats.red.connected, held.seats.red.reserved], [1, "deploy", 0, false, true]);
-    assert.deepEqual(units(held), expected);
-    assert.equal(held.gold.red, 60);
+    assert.deepEqual(units(held), []);
+    assert.deepEqual(held.gold, {blue:120});
     assert.deepEqual(attempts, [{ connection: 1, message: { round: 1, commandId: 1, action: { type: "place-warriors", positions: points } } }]);
     assert.deepEqual(dropped, { type: "placement-ack", round: 1, commandId: 1, unitIds: ids });
     assert.equal(delivered.length, 0);
     const pending = await red.page.evaluate(() => JSON.parse(sessionStorage.getItem("battle-room.session.v1")).pending);
     assert.deepEqual(pending, [attempts[0].message]);
-    console.log("2. The server placed Warriors 1–5. Red's confirmation was dropped. Blue still shows all five.");
+    console.log("2. The server placed Warriors 1–5. Red's confirmation was dropped. Blue's field stays empty.");
     await capture(players, "Red disconnected after the server accepted the five Warriors", 1600);
     if (headed) await delay(1400);
   } finally {
@@ -90,31 +90,32 @@ export async function runRetryDemo({ openPlayer, move, checkCanvas, capture, hea
 
   // With only Red ready the server publishes a fresh post-retry snapshot at tick zero.
   await red.page.getByRole("button", { name: "Ready", exact: true }).click();
-  await Promise.all(players.map(p => p.page.waitForFunction(() => document.querySelector("#red-seat").textContent === "Ready" &&
-    document.querySelector("#red-count").textContent === "5" && document.querySelector("#blue-count").textContent === "0", null, timeout)));
-  const final = blue.frames.at(-1);
+  await blue.page.waitForFunction(() => document.querySelector("#red-seat").textContent === "Ready", null, timeout);
+  assert.deepEqual(units(redSnapshots.at(-1)), expected);
+  assert.equal(redSnapshots.at(-1).gold.red, 60);
+  assert.deepEqual(units(blue.frames.at(-1)), []);
+  await checkCanvas(red, expected);
+  await move(blue, 800, 180);
+  await blue.page.mouse.down(); await blue.page.mouse.up();
+  await blue.page.getByRole("button", {name:"Ready", exact:true}).click();
+  await Promise.all(players.map(p => p.page.waitForFunction(() => document.querySelector("#red-count").textContent === "5" &&
+    document.querySelector("#blue-count").textContent === "1", null, timeout)));
+  const final = blue.frames.find(f => f.phase === "running");
   assert.equal(blue.connections.length, 1);
-  assert.deepEqual(redSnapshots.at(-1), final);
-  assert.deepEqual(units(final), expected);
-  assert.deepEqual([final.round, final.phase, final.world.tick], [1, "deploy", 0]);
-  for (const stream of [redSnapshots, blue.frames]) {
-    const firstSquad = stream.findIndex(f => f.world.units.length > 0);
-    assert.ok(firstSquad >= 0);
-    for (const frame of stream.slice(firstSquad)) {
-      assert.deepEqual(units(frame), expected);
-      assert.equal(frame.gold.red, 60);
-      assert.ok(frame.seats.blue.connected);
-    }
-  }
+  assert.deepEqual(redSnapshots.find(f => f.revision === final.revision), final);
+  assert.deepEqual(units(final).filter(u => u.team === "red"), expected);
+  assert.equal(final.gold.red, 60);
+  assert.deepEqual([final.round, final.world.tick], [1, 0]);
   const paintedIds = {};
   for (const p of players) {
-    await checkCanvas(p, expected);
-    paintedIds[p.team] = await p.page.evaluate(() => window.arenaLabels.map(label => Number(label.slice(1))));
+    await p.page.waitForFunction(() => window.arenaLabels.length === 6, null, timeout);
+    const labels = await p.page.evaluate(() => window.arenaLabels.map(label => parseInt(label.slice(1),10)));
+    paintedIds[p.team] = labels.filter(id => ids.includes(id)).sort((a,b) => a-b);
     assert.deepEqual(paintedIds[p.team], ids);
     assert.deepEqual(p.errors, []);
   }
-  await capture(players, "Both windows show the same five labeled Warriors", 2000);
-  console.log("PASS  Red shows [1, 2, 3, 4, 5]. Blue shows [1, 2, 3, 4, 5]. Round 1, deployment, tick 0.");
+  await capture(players, "Combat reveals the same five red Warriors to both players", 2000);
+  console.log("PASS  Red shows [1, 2, 3, 4, 5]. Blue shows [1, 2, 3, 4, 5]. Round 1, first combat frame.");
   return { players, proof: {
     round: final.round, phase: final.phase, tick: final.world.tick,
     player: "red", commandId: dropped.commandId, strokeSends: attempts,

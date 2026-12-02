@@ -75,8 +75,15 @@ test("online invites isolate concurrent games, seats and receipts and survive a 
   assert.deepEqual(receipt.events[0],receipt2.events[0]);
   assert.equal(receipt.events[0].unitIds.length,5);
   const world=snapshot(receipt);
-  assert.deepEqual(world,snapshot(await f.request("duel",id,sync(b))));
-  assert.equal(world.gold.red,60);assert.equal(world.world.units.length,6);
+  const blue=snapshot(await f.request("duel",id,sync(b)));
+  assert.deepEqual(world.gold,{red:60});assert.deepEqual(blue.gold,{blue:108});
+  assert.deepEqual(world.world.units.map(u=>u.id),receipt.events[0].unitIds);
+  assert.deepEqual(blue.world.units.map(u=>u.team),["blue"]);
+  await f.request("duel",id,sync(fresh,ready));await f.request("duel",id,sync(b,ready));
+  f.skip(3000);
+  const reveal=snapshot(await f.request("duel",id,sync(fresh)));
+  assert.equal(reveal.phase,"running");assert.equal(reveal.world.units.length,6);
+  assert.deepEqual(reveal,snapshot(await f.request("duel",id,sync(b))));
   assert.ok(!JSON.stringify(world).includes(ra.events[0].resumeToken));
   assert.equal((await f.request("duel",id,sync(a,put(315)))).close,CLOSE.replaced);
 });
@@ -99,7 +106,8 @@ test("control: without the version check the same concurrent purchases lose one 
   // Both requests read the same match, so each player was told it bought and both got IDs from 1.
   assert.ok(red&&blue,"Each player received a placement-ack");
   assert.deepEqual(red.unitIds,[1,2,3,4,5]);assert.deepEqual(blue.unitIds,[1]);
-  const units=snapshot(await req(sync(a))).world.units,owner=id=>units.find(u=>u.id===id)?.team;
+  const stored=await matchDatabase(f.db).read("duel/55555555555555555555");
+  const units=JSON.parse(stored.data).room.state.world.units,owner=id=>units.find(u=>u.id===id)?.team;
   assert.ok(units.length<6,"A fresh sync shows fewer than the 6 acknowledged troops");
   // Either save may land last. The field then holds that player's purchase and nothing else.
   const winner=units[0]?.team,[won,lost]=winner==="red"?[red,blue]:[blue,red],loser=winner==="red"?"blue":"red";
@@ -190,8 +198,17 @@ test("an online free-for-all requires three seats, accepts four and keeps a fift
     await req(sync(clients[i],put(i%2?734:220,i<2?110:250)));
     assert.equal(snapshot(await req(sync(clients[i],ready))).phase,i===3?"countdown":"deploy");
   }
-  f.skip(3100);const w=snapshot(await req(sync(clients[0])));
-  assert.equal(w.phase,"running");assert.equal(w.world.bases.length,4);
+  f.skip(2980);
+  for (const [i,team] of ["red","blue","violet","amber"].entries()) {
+    const view=snapshot(await req(sync(clients[i])));
+    assert.equal(view.phase,"countdown");assert.equal(view.countdown,1);
+    assert.deepEqual(view.world.units.map(u=>u.team),[team]);
+    assert.deepEqual(Object.keys(view.gold),[team]);
+    assert.equal(view.world.bases.length,4);
+  }
+  f.skip(20);const w=snapshot(await req(sync(clients[0])));
+  assert.equal(w.phase,"running");assert.equal(w.world.units.length,4);
+  for (const client of clients.slice(1,4)) assert.deepEqual(snapshot(await req(sync(client))),w);
 });
 
 test("a hosted Undo resent by a returning player acts once, and so does its Ready",async()=>{

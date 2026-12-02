@@ -52,7 +52,7 @@ The test sets Blue's base to 1 HP and gives Red the finishing blow. Two requests
 
 ## Predict the outcome
 
-Red starts with 120 gold. Five Warriors at 12 gold each cost 60. Blue buys nothing. In both cases Red sends the same player, round and command ID again.
+Red starts with 120 gold. Five Warriors at 12 gold each cost 60. Blue waits until the recovery check is complete, then places one Warrior so both browsers can see the reveal. In both cases Red sends the same player, round and command ID again.
 
 | When the server dies | At restart, before Red retries | After the retry |
 | --- | --- | --- |
@@ -61,7 +61,7 @@ Red starts with 120 gold. Five Warriors at 12 gold each cost 60. Blue buys nothi
 
 With `--control` no receipt is ever saved. The first row still ends with IDs 1–5 and 60 gold. The second ends with IDs 1–10 and 0 gold.
 
-The [demo](../scripts/demo-crash.mjs) checks the local SQLite file and the IDs actually drawn in both browsers. Each browser's gold counter belongs to its own player, so Blue's counter stays at 120. The process being restarted runs the hosted match handler against a disposable local database. Ordinary local WebSocket rooms live in memory.
+The [demo](../scripts/demo-crash.mjs) checks the local SQLite file and the IDs actually drawn in both browsers. During recovery, Blue sees its own 120 gold and a hidden Red formation. After the countdown both screens show Red's recovered Warriors. The process being restarted runs the hosted match handler against a disposable local database. Ordinary local WebSocket rooms live in memory.
 
 ## Questions to practice
 

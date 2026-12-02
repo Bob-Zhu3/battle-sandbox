@@ -1,7 +1,7 @@
 import { floorAfterCast, makeFieldSpell, SPELLS, spellKind } from "../src/spells.ts";
 import { BRUSH_SPACING, type ArenaPoint } from "../src/deployment.ts";
 import { Battle, battleOutcome, createBattle, stepBattle, TICKS_PER_SECOND, ARENA, type Outcome, type Placement, type Team } from "../src/simulation.ts";
-import { restoreUnitKinds, type CommandAck, type Joined, type PlacementAck, type RoomPhase, type Seat, type Snapshot } from "../src/room-protocol.ts";
+import { formationsHidden, restoreUnitKinds, type CommandAck, type Joined, type PlacementAck, type RoomPhase, type Seat, type Snapshot } from "../src/room-protocol.ts";
 
 import { campFor, inCamp, makeBase, COUNTDOWN_TICKS, GOLD_PER_SECOND, MATCHES, STARTING_GOLD, type MatchMode } from "../src/battlefield.ts";
 import { bountyFor } from "../src/transformations.ts";
@@ -293,7 +293,7 @@ export class Room {
       const player = this.players[team];
       return player ? [{team,token:player.token,receipts:[...player.receipts.entries()]}] : [];
     });
-    return {state:this.snapshot(revision),countdownTicks:this.countdownTicks,nextId:this.nextId,strokes:this.strokes,players};
+    return {state:this.fullState(revision),countdownTicks:this.countdownTicks,nextId:this.nextId,strokes:this.strokes,players};
   }
 
   static restore(saved: RoomCheckpoint) {
@@ -318,9 +318,19 @@ export class Room {
     return room;
   }
 
-  snapshot(revision: number): Snapshot {
+  private fullState(revision: number): Snapshot {
     const seats: Snapshot["seats"] = {};
     for (const team of this.sides) seats[team] = { ...this.seats[team]! };
     return { type: "snapshot", mode: this.mode, countdown: Math.ceil(this.countdownTicks / TICKS_PER_SECOND), round: this.round, revision, phase: this.phase, seats, gold: { ...this.gold }, world: this.world, outcome: this.outcome, wins: { ...this.wins }, ...(this.names ? {names:this.names} : {}) };
+  }
+
+  snapshot(revision: number, viewer?: Team): Snapshot {
+    const state = this.fullState(revision);
+    if (formationsHidden(this.phase)) {
+      // Bases and readiness are public. Keep the other orders and spending on the server until combat.
+      state.world = {tick:this.world.tick, units:this.world.units.filter(unit => unit.team === viewer), arrows:[], bases:this.world.bases};
+      state.gold = viewer ? { [viewer]: this.gold[viewer] } : {};
+    }
+    return state;
   }
 }

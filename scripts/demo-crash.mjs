@@ -75,7 +75,7 @@ async function player(browser, team, url, prepare) {
       return clear.apply(this, args);
     };
     proto.fillText = function (label, ...args) {
-      if (this.canvas.id === "arena" && /^#\d+$/.test(label)) window.paintedIds.push(Number(label.slice(1)));
+      if (this.canvas.id === "arena" && /^#\d+(?: · \d+ HP)?$/.test(label)) window.paintedIds.push(parseInt(label.slice(1),10));
       return fill.call(this, label, ...args);
     };
   });
@@ -100,6 +100,45 @@ async function caption(peers, stage, detail) {
     panel.firstElementChild.textContent = stage;
     panel.lastElementChild.textContent = detail;
   }, [stage, detail])));
+}
+
+async function verifyOpening(peers, army, gold) {
+  for (const [i, {page, events}] of peers.entries()) {
+    const ids = i === 0 ? army : [];
+    await page.waitForFunction(({count, balance, ids}) =>
+      document.querySelector("#red-count").textContent === count &&
+      document.querySelector("#gold-balance").textContent === balance &&
+      window.paintedIds?.slice().sort((a,b) => a-b).join() === ids,
+      {count:i === 0 ? String(army.length) : "?", balance:i === 0 ? String(gold) : "120", ids:ids.join()});
+    const deadline = Date.now() + 8000;
+    const snapshot = () => events.slice(events.findLastIndex(e => e.type === "joined") + 1)
+      .findLast(e => e.type === "snapshot" && e.phase === "deploy" && e.world.units.length === ids.length);
+    while (!snapshot() && Date.now() < deadline) await delay(40);
+    const view = snapshot();
+    assert.ok(view);
+    assert.deepEqual(view.world.units.map(u => [u.id,u.team,u.kind]), ids.map(id => [id,"red","warrior"]));
+    assert.deepEqual(view.gold, i === 0 ? {red:gold} : {blue:120});
+  }
+  if (!army.length) return;
+  // Blue buys one distant Warrior so both players can ready and see Red's recovered squad.
+  const blue = peers[1].page;
+  await blue.reload();
+  await blue.waitForFunction(() => document.querySelector(".game").dataset.team === "blue" &&
+    document.querySelector("#arena").dataset.deploying === "true");
+  await blue.getByRole("button",{name:"Warrior",exact:true}).click();
+  const arena = blue.locator("#arena"), box = await arena.boundingBox();
+  await arena.click({position:{x:Math.floor(box.width * 0.8), y:Math.floor(box.height * 0.62)}});
+  await blue.waitForFunction(() => document.querySelector("#blue-count").textContent === "1");
+  await Promise.all(peers.map(({page}) => page.getByRole("button",{name:"Ready",exact:true}).click()));
+  for (const {page, events} of peers) {
+    await page.waitForFunction(ids => document.querySelector("#match-state").textContent === "Live" && document.querySelector("#red-count").textContent === String(ids.length) &&
+      ids.every(id => window.paintedIds?.includes(id)), army);
+    const live = () => events.find(e => e.type === "snapshot" && e.phase === "running");
+    const until = Date.now() + 5000;
+    while (!live() && Date.now() < until) await delay(25);
+    assert.ok(live(), "The observer received the revealed army");
+    assert.deepEqual(live().world.units.filter(u => u.team === "red").map(u => u.id), army);
+  }
 }
 
 async function demo(fault) {
@@ -175,22 +214,9 @@ async function demo(fault) {
     assert.deepEqual((await state).value, want.retry, "Durable balance, army and receipt after retry");
     assert.deepEqual(ack, {type:"placement-ack", round:attempts[0].round, commandId:attempts[0].commandId, unitIds:want.unitIds});
     const {ids: army, gold} = want.retry;
-    for (const [index, {page}] of peers.entries()) {
-      await page.waitForFunction(([count, balance, painted]) => document.querySelector("#red-count").textContent === count &&
-        document.querySelector("#gold-balance").textContent === balance &&
-        window.paintedIds?.slice().sort((a,b) => a-b).join(",") === painted, [String(army.length), index ? "120" : String(gold), army.join(",")]);
-    }
-    const recorded = () => peers.every(peer => peer.events.some(e => e.type === "snapshot" && e.world.units.length === army.length));
-    const until = Date.now() + 8000;
-    while (!recorded() && Date.now() < until) await delay(40);
+    await verifyOpening(peers, army, gold);
     assert.ok(attempts.length >= 2, "The actual browser resent the purchase");
     for (const attempt of attempts.slice(1)) assert.deepEqual(attempt, attempts[0]);
-    for (const {events} of peers) {
-      const snap = events.findLast(event => event.type === "snapshot" && event.world.units.length === army.length);
-      assert.ok(snap);
-      assert.deepEqual(snap.world.units.map(u => [u.id, u.team, u.kind]), army.map(id => [id,"red","warrior"]));
-      assert.equal(snap.gold.red, gold);
-    }
     if (want.retry === boughtTwice) {
       console.log("   CONTROL  The identical retry bought a second squad: Warriors " + army[0] + "–" + army.at(-1) + ", " + gold + " red gold.");
       await caption(peers, title, "Double charge · Warriors " + army[0] + "–" + army.at(-1) + " · " + gold + " red gold");
