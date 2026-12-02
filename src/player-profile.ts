@@ -30,14 +30,17 @@ export function rememberProfile(profile: Profile) {
   if (!saved) throw Error("Allow browser storage to keep your player key through the match.");
   memory=profile;
 }
-export class LobbyInputError extends Error {}
-export async function lobbyRequest<T>(input: Record<string,unknown>): Promise<T> {
+export class LobbyInputError extends Error {
+  taken: boolean;
+  constructor(message: string, taken = false) { super(message); this.taken=taken; }
+}
+export async function lobbyRequest<T>(input: Record<string,unknown>, path = "/api/matchmaking"): Promise<T> {
   const host = document.querySelector<HTMLMetaElement>('meta[name="battle-online"]')?.content;
-  const url = new URL("/api/matchmaking",new URL(host || "/",location.origin));
+  const url = new URL(path,new URL(host || "/",location.origin));
   const reply = await fetch(url,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(input),
     cache:"no-store",signal:AbortSignal.timeout(8000)});
   const result = await reply.json();
-  if (reply.status===400) throw new LobbyInputError(result.error || "Invalid matchmaking request.");
+  if (reply.status===400) throw new LobbyInputError(result.error || "Invalid room request.",result.taken === true);
   if (!reply.ok || result.error) throw Error(result.error || "Matchmaking is unavailable.");
   return result as T;
 }

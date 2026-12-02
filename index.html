@@ -30,15 +30,14 @@
               <button type="button" class="queue-choice" data-find="duel">Find Duel <small>1 vs 1</small></button>
               <button type="button" class="queue-choice" data-find="ffa">Find Free-for-all <small>3–4 players</small></button>
               <a href="%BASE_URL%" aria-current="page">Playground <small>Solo</small></a>
-              <a href="%BASE_URL%room/?new">Duel <small>Invite a friend</small></a>
-              <a href="%BASE_URL%ffa/?new">Free-for-all <small>Invite friends</small></a>
+              <a href="%BASE_URL%room/">Duel <small>Room code</small></a>
+              <a href="%BASE_URL%ffa/">Free-for-all <small>Room code</small></a>
               <button type="button" id="open-standings">Duel standings</button>
               <button type="button" id="open-profile">Player profile</button>
             </div>
           </details>
-          <button id="room-invite" class="demo-button" type="button" hidden>Copy invite</button>
+          <button id="room-code-button" class="demo-button" type="button" hidden><span>Code</span> <strong id="room-code"></strong></button>
           <a id="room-leave" class="demo-button" href="%BASE_URL%" hidden>Leave match</a>
-          <input id="invite-url" readonly hidden aria-label="Match invite link" />
         </div>
         <aside id="queue-status" class="queue-status" aria-label="Matchmaking" hidden>
           <div><strong id="queue-title"></strong><span id="queue-message" role="status"></span></div>
@@ -72,6 +71,19 @@
           </div>
         </div>
       </footer>
+      <dialog id="private-room" class="lobby-dialog" aria-labelledby="private-room-heading">
+        <div class="lobby-heading"><h2 id="private-room-heading">Private room</h2><button type="button" class="dialog-close" aria-label="Back to playground">×</button></div>
+        <form id="room-form">
+          <label for="room-input">Room code</label>
+          <input id="room-input" maxlength="4" autocomplete="off" autocapitalize="characters" spellcheck="false" enterkeyhint="go" aria-describedby="room-help room-error" autofocus />
+          <p id="room-help">Enter four letters or numbers. To host, choose a code or leave it blank.</p>
+          <p id="room-error" role="status"></p>
+          <div class="room-actions">
+            <button class="play" type="submit" value="join">Join room</button>
+            <button class="demo-button" type="submit" value="create">Create room</button>
+          </div>
+        </form>
+      </dialog>
       <dialog id="player-dialog" class="lobby-dialog" aria-labelledby="player-heading">
         <div class="lobby-heading"><h2 id="player-heading">Your player</h2><button type="button" class="dialog-close" aria-label="Close player profile">×</button></div>
         <form id="player-form">

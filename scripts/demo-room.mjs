@@ -32,8 +32,11 @@ if (!url) {
   ownedServer.http.listen(0, "127.0.0.1");
   await once(ownedServer.http, "listening");
   url = "http://127.0.0.1:" + ownedServer.http.address().port + "/room";
-  if (recoveryDemo) url += "?ids=1";
 }
+const roomUrl = new URL(url);
+if (!roomUrl.searchParams.has("match")) roomUrl.searchParams.set("match",crypto.randomUUID().replaceAll("-","").slice(0,20));
+if (recoveryDemo) roomUrl.searchParams.set("ids","1");
+url=roomUrl.href;
 const browsers = [], captures = [];
 const teams = ["red", "blue"];
 

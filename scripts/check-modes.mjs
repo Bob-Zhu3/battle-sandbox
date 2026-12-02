@@ -22,6 +22,7 @@ const browser = await chromium.launch({ headless: true, channel: values.channel 
 const errors = [];
 if (values.output) await mkdir(values.output, { recursive: true });
 
+const fixtureMatch = crypto.randomUUID().replaceAll("-","").slice(0,20);
 async function open(url, width = 1000, height = 600, pauseClock = false) {
   const page = await browser.newPage({ viewport: { width, height } });
   if (pauseClock) {
@@ -36,6 +37,8 @@ async function open(url, width = 1000, height = 600, pauseClock = false) {
     if (event.type === "snapshot") frames.push(event);
     if (event.type === "joined") joins.push(event);
   }));
+  // Each isolated combat fixture uses the same match ID for every seat.
+  if (/\/(room|ffa)$/.test(url)) url += "?match="+fixtureMatch;
   await page.goto(url);
   const rect = await page.locator("#arena").boundingBox();
   const point = (x,y) => [rect.x + x * rect.width / ARENA.width, rect.y + y * rect.height / ARENA.height];
@@ -287,7 +290,7 @@ async function pausePlayground(url) {
     assert.equal(await pixels(), crowdPose);
     assert.ok(Number(await tick()) > 0);
     await page.goto(url+"/room");
-    await page.locator("#play").waitFor();
+    await page.getByRole("dialog",{name:"Duel"}).waitFor();
     assert.ok(await page.locator("#playground-pause").isHidden());
     console.log("Playground: pause holds the exact painted frame, accepts troops and resumes without catching up.");
   } finally { await page.context().close(); }

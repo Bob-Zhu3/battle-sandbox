@@ -1,7 +1,7 @@
 import assets from "virtual:battle-assets";
 import { isMatchId, matchMode } from "../src/match-link.ts";
 import { matchDatabase, type Database } from "./match-database.ts";
-import { gameApi, matchPath, queuePath } from "./game-api.ts";
+import { gameApi, matchPath, privatePath, queuePath } from "./game-api.ts";
 import { openHostedSocket, type WorkerContext } from "./hosted-socket.ts";
 import { matchService, publicGame } from "./published-site.ts";
 
@@ -11,7 +11,7 @@ function text(message: string, status: number, headers: HeadersInit = noStore) {
 export default {
   async fetch(request: Request, env: {DB: Database}, ctx: WorkerContext) {
     const url = new URL(request.url), path = url.pathname;
-    if (path === queuePath || matchPath.test(path)) return gameApi(request,env.DB);
+    if (path === queuePath || path === privatePath || matchPath.test(path)) return gameApi(request,env.DB);
     if (path === "/room/socket" || path === "/ffa/socket") {
       const origin = request.headers.get("Origin");
       if (origin && origin !== url.origin && origin !== publicGame.origin) return text("This match belongs to a different site.",403);
@@ -24,7 +24,7 @@ export default {
     // Old invitations stay on their original origin so an existing player can reclaim their seat.
     if (url.origin === matchService.origin) {
       const mode = matchMode(path);
-      const newMatch = mode && url.searchParams.has("new") && !url.searchParams.has("match");
+      const newMatch = mode && !url.searchParams.has("match");
       if (path === "/" || path === "/index.html" || newMatch) {
         const target = new URL(newMatch ? (mode === "duel" ? "room/" : "ffa/") : "",publicGame);
         target.search = url.search;

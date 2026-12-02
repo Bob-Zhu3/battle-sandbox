@@ -4,7 +4,9 @@ import type { Duplex } from "node:stream";
 import { WebSocketServer, WebSocket } from "ws";
 import { CLOSE, formationsHidden, SNAPSHOT_EVERY, type ServerMessage } from "../src/room-protocol.ts";
 import { TICKS_PER_SECOND, type Team } from "../src/simulation.ts";
-import { isMatchId } from "../src/match-link.ts";
+import { isMatchId, roomCode } from "../src/match-link.ts";
+import { serveStoredSocket } from "./hosted-socket.ts";
+import type { MatchStore } from "./online-match.ts";
 import { isQueueMatch } from "../src/matchmaking-protocol.ts";
 import { applyRoomMessage } from "./room-message.ts";
 import { Room, record } from "./room.ts";
@@ -16,7 +18,8 @@ import { MATCHES, type MatchMode } from "../src/battlefield.ts";
 // rebuilds and broadcasts slow the match for the other players.
 const BURST = 40, PER_SECOND = 20;
 
-export function attachRoom(server: Server, { rejoinGraceMs = 60_000, heartbeatMs = 10_000 } = {}) {
+export function attachRoom(server: Server, { rejoinGraceMs = 60_000, heartbeatMs = 10_000, storedMatches }:
+  {rejoinGraceMs?:number; heartbeatMs?:number; storedMatches?:()=>MatchStore} = {}) {
   const sockets = new WebSocketServer({noServer:true,maxPayload:16*1024});
   const matches = new Map<string,ReturnType<typeof createMatch>>();
   function upgrade(req: IncomingMessage, socket: Duplex, head: Buffer) {
@@ -33,6 +36,13 @@ export function attachRoom(server: Server, { rejoinGraceMs = 60_000, heartbeatMs
       catch { socket.destroy(); return; }
     }
     const key = mode + "/" + (id ?? "");
+    if (id && roomCode(id)) {
+      if (!storedMatches) { socket.destroy(); return; }
+      sockets.handleUpgrade(req,socket,head,ws => serveStoredSocket(ws,storedMatches(),mode,id,{
+        waitUntil(work) { void work.catch(error => console.error("Could not save the departing seat",error)); },
+      }));
+      return;
+    }
     if (!matches.has(key) && matches.size >= 256) { socket.destroy(); return; }
     sockets.handleUpgrade(req,socket,head,ws => {
       let match = matches.get(key);
@@ -49,6 +59,7 @@ export function attachRoom(server: Server, { rejoinGraceMs = 60_000, heartbeatMs
     server.off("upgrade",upgrade);
     for (const match of matches.values()) match.close();
     matches.clear();
+    for (const socket of sockets.clients) socket.terminate();
     sockets.close();
   }
   server.once("close",close);

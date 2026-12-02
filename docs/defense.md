@@ -61,7 +61,7 @@ Red starts with 120 gold. Five Warriors at 12 gold each cost 60. Blue waits unti
 
 With `--control` no receipt is ever saved. The first row still ends with IDs 1–5 and 60 gold. The second ends with IDs 1–10 and 0 gold.
 
-The [demo](../scripts/demo-crash.mjs) checks the local SQLite file and the IDs actually drawn in both browsers. During recovery, Blue sees its own 120 gold and a hidden Red formation. After the countdown both screens show Red's recovered Warriors. The process being restarted runs the hosted match handler against a disposable local database. Ordinary local WebSocket rooms live in memory.
+The [demo](../scripts/demo-crash.mjs) checks the local SQLite file and the IDs actually drawn in both browsers. During recovery, Blue sees its own 120 gold and a hidden Red formation. After the countdown both screens show Red's recovered Warriors. The process being restarted runs the hosted match handler against a disposable local database. Private code rooms use SQLite locally. The original local WebSocket demo rooms live in memory.
 
 ## Questions to practice
 

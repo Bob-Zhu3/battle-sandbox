@@ -4,7 +4,9 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { dirname, resolve } from "node:path";
 import { Readable } from "node:stream";
 import { sqliteBinding } from "./sqlite-binding.ts";
-import { gameApi, matchPath, queuePath } from "./game-api.ts";
+import { gameApi, matchPath, privatePath, queuePath } from "./game-api.ts";
+import { matchDatabase } from "./match-database.ts";
+import { roomCode } from "../src/match-link.ts";
 import { isQueueMatch } from "../src/matchmaking-protocol.ts";
 
 export const localQueueFile = () => resolve(".battle-data","matchmaking.sqlite");
@@ -37,9 +39,11 @@ export function localMatchmaking(filename: string) {
     res.end(Buffer.from(await result.arrayBuffer()));
   }
   return {
+    matches: () => matchDatabase(sqliteBinding(open())),
     middleware(req: IncomingMessage, res: ServerResponse, next: ()=>void) {
       const path = req.url?.split("?")[0] ?? "";
-      if (path !== queuePath && !isQueueMatch(matchPath.exec(path)?.[2] ?? null)) return next();
+      const id = matchPath.exec(path)?.[2] ?? null;
+      if (path !== queuePath && path !== privatePath && !isQueueMatch(id) && !roomCode(id)) return next();
       void serve(req,res).catch(() => { if (!res.headersSent) res.writeHead(503); res.end("Match service temporarily unavailable."); });
     },
     close() { sqlite?.close(); sqlite=undefined; },

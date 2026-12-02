@@ -68,7 +68,7 @@ export async function runRetryDemo({ openPlayer, move, checkCanvas, capture, hea
     assert.deepEqual(attempts, [{ connection: 1, message: { round: 1, commandId: 1, action: { type: "place-warriors", positions: points } } }]);
     assert.deepEqual(dropped, { type: "placement-ack", round: 1, commandId: 1, unitIds: ids });
     assert.equal(delivered.length, 0);
-    const pending = await red.page.evaluate(() => JSON.parse(sessionStorage.getItem("battle-room.session.v1")).pending);
+    const pending = await red.page.evaluate(() => JSON.parse(sessionStorage.getItem("battle-room.session.v1." + new URL(location.href).searchParams.get("match"))).pending);
     assert.deepEqual(pending, [attempts[0].message]);
     console.log("2. The server placed Warriors 1–5. Red's confirmation was dropped. Blue's field stays empty.");
     await capture(players, "Red disconnected after the server accepted the five Warriors", 1600);
@@ -79,7 +79,7 @@ export async function runRetryDemo({ openPlayer, move, checkCanvas, capture, hea
   }
 
   await red.page.waitForFunction(() => document.querySelector("#arena").dataset.deploying === "true" &&
-    JSON.parse(sessionStorage.getItem("battle-room.session.v1")).pending.length === 0, null, timeout);
+    JSON.parse(sessionStorage.getItem("battle-room.session.v1." + new URL(location.href).searchParams.get("match"))).pending.length === 0, null, timeout);
   assert.equal(connections, 2);
   assert.deepEqual(joins.map(e => e.team), ["red", "red"]);
   assert.ok(joins[0].resumeToken === joins[1].resumeToken, "the returning tab must own the original seat");

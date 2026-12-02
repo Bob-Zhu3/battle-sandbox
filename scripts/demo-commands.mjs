@@ -61,7 +61,7 @@ export async function runCommandRetry({ openPlayer, move, checkCanvas, capture, 
     }
     await player.page.mouse.up();
   }
-  const pending = page => page.evaluate(() => JSON.parse(sessionStorage.getItem("battle-room.session.v1")).pending);
+  const pending = page => page.evaluate(() => JSON.parse(sessionStorage.getItem("battle-room.session.v1." + new URL(location.href).searchParams.get("match"))).pending);
   const seat = (player, text) => player.page.waitForFunction(text =>
     document.querySelector("#red-seat").textContent === text, text, timeout);
   const count = (player, n) => player.page.waitForFunction(n =>
@@ -100,7 +100,7 @@ export async function runCommandRetry({ openPlayer, move, checkCanvas, capture, 
     await capture(players, "Undo applied, confirmation lost", 1500);
     if (headed) await delay(1200);
   } finally { firstReturn.resolve(); }
-  await red.page.waitForFunction(() => JSON.parse(sessionStorage.getItem("battle-room.session.v1")).pending.length === 0, null, timeout);
+  await red.page.waitForFunction(() => JSON.parse(sessionStorage.getItem("battle-room.session.v1." + new URL(location.href).searchParams.get("match"))).pending.length === 0, null, timeout);
   await Promise.all([count(red, 3), count(blue, "?")]);
   assert.deepEqual(sent.map(s => s.connection), [1, 2]);
   assert.deepEqual(sent[1].message, sent[0].message, "the returning tab resent the identical Undo");
@@ -125,7 +125,7 @@ export async function runCommandRetry({ openPlayer, move, checkCanvas, capture, 
     if (headed) await delay(1200);
   } finally { secondReturn.resolve(); }
   await Promise.all(players.map(p => p.page.locator("#countdown").waitFor({ state: "visible", ...timeout })));
-  await red.page.waitForFunction(() => JSON.parse(sessionStorage.getItem("battle-room.session.v1")).pending.length === 0, null, timeout);
+  await red.page.waitForFunction(() => JSON.parse(sessionStorage.getItem("battle-room.session.v1." + new URL(location.href).searchParams.get("match"))).pending.length === 0, null, timeout);
   assert.deepEqual(sent.map(s => [s.connection, s.message]), [[1, sent[0].message], [2, sent[0].message], [2, ready], [3, ready]]);
   assert.deepEqual(delivered.map(d => [d.connection, d.event]), [[2, droppedAck], [3, { type: "command-ack", round: 1, commandId: 4 }]]);
   assert.equal(connections, 3);

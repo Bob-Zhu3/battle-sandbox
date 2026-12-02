@@ -19,6 +19,18 @@
 .text-button { background:none; border:0; padding:4px 0; text-decoration:underline; justify-self:start; }
 #player-error:empty {display:none;}
 #player-error {color:#8d283d;}
+#room-input { font-size:1.5rem; letter-spacing:.28em; text-transform:uppercase; }
+#private-room p { margin:0; }
+#room-error { color:#8d283d; }
+#room-error:empty { display:none; }
+.room-actions { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:3px; }
+.lobby-dialog .room-actions button { width:100%; min-height:42px; margin:0; padding:8px 5px; font:400 1.05rem/1.2 var(--pixel-type); text-transform:none; }
+.room-actions .demo-button { align-self:stretch; }
+#room-form[aria-busy="true"] #room-error { color:var(--ink); }
+.game:has(#private-room[open]) :is(.top-hud,.bottom-hud,.empty-guide) { visibility:hidden; }
+@media (max-width:450px) {
+  .game:has(#room-code-button:not([hidden])) .wordmark span { display:none; }
+}
 .lobby-dialog p { font-size:.91rem; line-height:1.4; }
 #standings-table { width:100%; border-collapse:collapse; margin-top:12px; }
 #standings-table th, #standings-table td { padding:6px 4px; text-align:right; border-top:1px solid #cbc6b8; }

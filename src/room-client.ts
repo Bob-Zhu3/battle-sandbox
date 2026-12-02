@@ -9,13 +9,14 @@ import { formationsHidden, type RoomAction, type Snapshot, type World } from "./
 import { matchCues } from "./sound-events.ts";
 import { bountyFor } from "./transformations.ts";
 import { UNIT_DEFINITIONS, placementKind, type RecruitKind } from "./units.ts";
-import { matchLink, matchMode } from "./match-link.ts";
+import { matchMode, roomCode } from "./match-link.ts";
 import { isQueueMatch } from "./matchmaking-protocol.ts";
 import { readStandings } from "./player-profile.ts";
 
 const mode: MatchMode = matchMode(location.pathname)!;
 const match = MATCHES[mode];
-const matched = isQueueMatch(new URL(location.href).searchParams.get("match"));
+const matchId = new URL(location.href).searchParams.get("match");
+const matched = isQueueMatch(matchId), code = roomCode(matchId);
 const field = createField(mode);
 const game = document.querySelector<HTMLElement>(".game")!;
 const guide = element("empty-guide");
@@ -42,21 +43,24 @@ game.dataset.room = ""; game.dataset.mode = mode;
 if (matched) game.dataset.queued = "";
 element("demo-picker").hidden = element("team-tools").hidden = true;
 element("room-leave").hidden = scenario.hidden = false;
-const invite = element<HTMLButtonElement>("room-invite"), manualInvite = element<HTMLInputElement>("invite-url");
-invite.hidden = matched;
-let inviteTimer = 0;
-invite.addEventListener("click",async () => {
-  const link = matchLink(location.href).href;
-  try {
-    await navigator.clipboard.writeText(link);
-    invite.textContent = "Copied!";
-    window.clearTimeout(inviteTimer);
-    inviteTimer = window.setTimeout(() => { invite.textContent = "Copy invite"; },1800);
-  } catch {
-    manualInvite.value = link; manualInvite.hidden = false; manualInvite.focus(); manualInvite.select();
-  }
-});
-manualInvite.addEventListener("blur",() => { manualInvite.hidden = true; });
+if (code) {
+  const button = element<HTMLButtonElement>("room-code-button"), value = element("room-code");
+  value.textContent = code; button.hidden = false;
+  button.setAttribute("aria-label","Copy room code " + code);
+  button.setAttribute("aria-description","Copy the four-character code for this room");
+  const label = button.querySelector("span")!;
+  let timer = 0;
+  button.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(code);
+      label.textContent = "Copied";
+      clearTimeout(timer); timer = window.setTimeout(() => { label.textContent = "Code"; },1500);
+    } catch {
+      const range = document.createRange(); range.selectNodeContents(value);
+      const selection = window.getSelection(); selection?.removeAllRanges(); selection?.addRange(range);
+    }
+  });
+}
 
 function canDraw() {
   if (link !== "online" || !team || !latest) return false;
@@ -141,7 +145,7 @@ function updateInterface() {
   play.hidden = !closed && (reconnecting || live || countdown || !snap);
   play.disabled = !closed && (link !== "online" || (!!deploy && (!edit || !ownCount)));
   element("play-label").textContent = matched && (closed || snap?.phase==="finished") ? "Find another match" :
-    closed ? "Join again" : snap?.phase === "finished" ? "New round" : ready ? "Ready ✓" : "Ready";
+    closed ? (code ? "Enter room code" : "Join again") : snap?.phase === "finished" ? "New round" : ready ? "Ready ✓" : "Ready";
   state.textContent = closed ? "Disconnected" : reconnecting ? "Reconnecting" : !snap ? "Joining" : deploy ? "Deployment" : countdown ? "Starting" : live ? (edit ? "Live" : "Eliminated") : "Finished";
   element("countdown").hidden = !countdown;
   element("countdown-number").textContent = String(snap?.countdown ?? 3);
@@ -153,7 +157,7 @@ function updateInterface() {
     const missing = Math.max(0, (snap.names ? Object.keys(snap.names).length : match.minimum) - roster.length);
     if (roster.some(side => snap.seats[side]?.reserved)) status = "Waiting for a player to reconnect.";
     else if (missing) status = matched ? "Waiting for matched players to arrive." :
-      "Waiting for " + missing + " more player" + (missing === 1 ? "" : "s") + ". Share the match with Copy invite.";
+      "Waiting for " + missing + " more player" + (missing === 1 ? "" : "s") + "." + (code ? " Share code " + code + "." : "");
     else if (ready) status = "Formation locked. Waiting for everyone to be ready.";
     else if (ownCount) status = "Press Ready when your army is set.";
   }
@@ -253,7 +257,11 @@ play.addEventListener("click", () => {
     const home = new URL(element<HTMLAnchorElement>("room-leave").href);
     home.searchParams.set("find",mode); location.assign(home.href); return;
   }
-  if (link !== "online") { location.reload(); return; }
+  if (link !== "online") {
+    if (code) location.replace(location.pathname);
+    else location.reload();
+    return;
+  }
   cancelStroke();
   if (latest?.phase === "finished") send({ type: "new-round" });
   else if (canDraw()) send({ type: "ready" });

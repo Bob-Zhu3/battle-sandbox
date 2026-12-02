@@ -1,6 +1,6 @@
 import { CLOSE, restoreUnitKinds, type ClientMessage, type ReceiptedCommand, type RoomAction, type ServerMessage, type Snapshot } from "./room-protocol.ts";
 import { MATCHES, type MatchMode, type Team } from "./battlefield.ts";
-import { isMatchId } from "./match-link.ts";
+import { isMatchId, roomCode } from "./match-link.ts";
 import { OnlineWire } from "./online-wire.ts";
 import { isQueueMatch, randomKey } from "./matchmaking-protocol.ts";
 import { currentProfile } from "./player-profile.ts";
@@ -15,6 +15,15 @@ interface Callbacks {
 
 interface TabSession { resumeToken?: string; team?: Team; round: number; nextId: number; pending: ReceiptedCommand[] }
 function emptySession(): TabSession { return { round: 0, nextId: 1, pending: [] }; }
+function sessionKey(mode: MatchMode, id: string | null) {
+  return (mode === "duel" ? "battle-room.session.v1" : "battle-ffa.session.v1") + (id ? "." + id : "");
+}
+let openingSeat: {key:string; session:TabSession} | undefined;
+export function rememberHostSeat(mode: MatchMode, match: string, token: string) {
+  const key = sessionKey(mode,match), session: TabSession = {...emptySession(),team:"red",resumeToken:token};
+  openingSeat = {key,session};
+  try { sessionStorage.setItem(key,JSON.stringify(session)); } catch { /* The opening seat also survives navigation within this page. */ }
+}
 function stored(storageKey: string, team?: Team): TabSession {
   try {
     const raw = team ? localStorage.getItem(storageKey + "." + team) : sessionStorage.getItem(storageKey);
@@ -29,8 +38,9 @@ interface Wire extends EventTarget { readyState: number; send(data: string): voi
 
 export function connectRoom(mode: MatchMode, callbacks: Callbacks, { stallMs = 5000 } = {}) {
   const id = new URL(location.href).searchParams.get("match");
-  const storageKey = (mode === "duel" ? "battle-room.session.v1" : "battle-ffa.session.v1") + (id ? "." + id : "");
-  let session = stored(storageKey);
+  const storageKey = sessionKey(mode,id);
+  let session = openingSeat?.key === storageKey ? openingSeat.session : stored(storageKey);
+  openingSeat = undefined;
   let socket: Wire;
   let online = false;
   let stopped = false;
@@ -49,6 +59,7 @@ export function connectRoom(mode: MatchMode, callbacks: Callbacks, { stallMs = 5
   if (id !== null) url.searchParams.set("match",id);
   url.protocol = service.protocol === "https:" ? "wss:" : "ws:";
   const hosted = !!onlineConfig;
+  const supportsHttp = hosted || !!roomCode(id);
   const matched = isQueueMatch(id);
   const api = new URL("/api/matches/"+mode+"/"+(id ?? "lobby"),service);
   let useHttp = matched && !hosted;
@@ -78,15 +89,15 @@ export function connectRoom(mode: MatchMode, callbacks: Callbacks, { stallMs = 5
   }
   function transmit(message: ClientMessage) { socket.send(JSON.stringify(message)); }
 
-  function connect(client = hosted || matched ? (crypto.randomUUID?.() ??
+  function connect(client = supportsHttp || matched ? (crypto.randomUUID?.() ??
     randomKey().replace(/^(........)(....)(....)(....)(............)$/, "$1-$2-$3-$4-$5")) : "") {
     const current = socket = useHttp ? new OnlineWire(api,client) : new WebSocket(url);
     let welcomed = false, ended = false;
     const fallback = () => {
-      if (stopped || current !== socket || welcomed || !hosted || useHttp) return;
+      if (stopped || current !== socket || welcomed || !supportsHttp || useHttp) return;
       useHttp = true; connect(client); current.close();
     };
-    const handshake = hosted && !useHttp ? window.setTimeout(fallback,2600) : undefined;
+    const handshake = supportsHttp && !useHttp ? window.setTimeout(fallback,2600) : undefined;
     // A link can die without closing: a dropped Wi-Fi network or a host that went to sleep sends no
     // close frame. While the server owes this tab a message (battle snapshots, or the reply to a sent
     // command), that much silence means the link is gone, so reconnect and resend.
@@ -104,7 +115,7 @@ export function connectRoom(mode: MatchMode, callbacks: Callbacks, { stallMs = 5
       if (stopped || current !== socket) return;
       const remembered = MATCHES[mode].teams.map(team => stored(storageKey, team)).flatMap(seat => seat.resumeToken ? [seat.resumeToken] : []);
       const seat = session.resumeToken ? {resumeToken:session.resumeToken} : {remembered};
-      current.send(JSON.stringify({type:"join",...seat,...(hosted?{client}:{}),...(matched ? {playerKey:currentProfile()?.key} : {})}));
+      current.send(JSON.stringify({type:"join",...seat,...(supportsHttp?{client}:{}),...(matched ? {playerKey:currentProfile()?.key} : {})}));
     });
     socket.addEventListener("message", (raw) => {
       if (stopped || current !== socket || ended) return;
@@ -168,7 +179,7 @@ export function connectRoom(mode: MatchMode, callbacks: Callbacks, { stallMs = 5
         callbacks.state(code === CLOSE.expired ? "expired" : "replaced");
         return;
       }
-      if (hosted && !useHttp && !welcomed) { fallback(); return; }
+      if (supportsHttp && !useHttp && !welcomed) { fallback(); return; }
       callbacks.state("reconnecting");
       retryTimer = window.setTimeout(connect, backoff);
       backoff = Math.min(backoff * 2, 3000);
@@ -198,7 +209,7 @@ export function connectRoom(mode: MatchMode, callbacks: Callbacks, { stallMs = 5
       socket.close(CLOSE.leave, "Left room");
     } else socket.close();
   }
-  if (id !== null && !isMatchId(id)) queueMicrotask(() => { callbacks.state("full"); callbacks.error("This invite link is incomplete. Ask the host to copy it again."); });
+  if (id !== null && !isMatchId(id)) queueMicrotask(() => { callbacks.state("full"); callbacks.error("This room address is incomplete. Enter the host's room code."); });
   else connect();
   return { send, close };
 }

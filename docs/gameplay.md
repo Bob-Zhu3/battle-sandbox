@@ -6,7 +6,7 @@ Draw a squad onto the white field and watch it fight. The illustrated row along 
 
 **Find an opponent.** Under **Play modes**, choose **Find Duel** or **Find Free-for-all**. Pick your display name on the first visit. You can draw in the playground or cancel while searching. Two players get a duel. Three free-for-all players wait up to ten seconds for a fourth, then enter together. Four enter immediately. Everyone deploys troops and presses **Ready**. [Find a duel](https://bob-zhu3.github.io/battle-sandbox/?find=duel) · [Find a free-for-all](https://bob-zhu3.github.io/battle-sandbox/?find=ffa)
 
-**Play with friends.** Choose the **Duel** or **Free-for-all** invite option and send **Copy invite** to your friends. Each invite opens its own field. [Open Battle Sandbox](https://bob-zhu3.github.io/battle-sandbox/)
+**Play with friends.** Choose **Play modes → Duel** or **Free-for-all**. To host, type four letters or numbers and click **Create room**, or leave the field blank for a generated code. Tell friends the code shown at the top of the field. They pick the same mode, enter the code and choose **Join room**. Uppercase and lowercase both work. [Open Battle Sandbox](https://bob-zhu3.github.io/battle-sandbox/)
 
 **Keep your record.** Open **Play modes → Player profile → Copy recovery key** to save your private key. On another device choose **Use a recovery key** to restore your player. **Duel standings** shows the top 25 by public duel wins and your own rank. The match result also shows your record.
 

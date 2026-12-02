@@ -1,13 +1,10 @@
-import { matchMode, newMatchId } from "./match-link.ts";
+import { isMatchId, matchMode } from "./match-link.ts";
 
-if (matchMode(location.pathname)) {
-  const url = new URL(location.href);
-  if (url.searchParams.has("new") && !url.searchParams.has("match")) {
-    url.searchParams.delete("new");
-    url.searchParams.set("match",newMatchId());
-    history.replaceState(null,"",url);
-  }
-  void import("./room-client.ts");
+const mode = matchMode(location.pathname);
+if (mode) {
+  const match = new URL(location.href).searchParams.get("match");
+  if (match && isMatchId(match)) void import("./room-client.ts");
+  else void import("./private-room-ui.ts").then(module => module.openPrivateRoom(mode));
 } else {
   void import("./main.ts");
   void import("./matchmaking-ui.ts");

@@ -32,17 +32,29 @@ async function wait(check,why,ms=20000) {
   assert.ok(check(),why);
 }
 const side=(p,team)=>p.page.waitForFunction(t=>document.querySelector(".game")?.dataset.team===t,team,{timeout:25000});
-async function create(p,name) {
+async function lobby(p,name) {
   await p.page.goto(home.href);await p.page.locator("#demo-picker summary").click();
   await p.page.getByRole("link",{name:new RegExp("^"+name)}).click();
-  await side(p,"red");await p.page.getByRole("button",{name:"Copy invite"}).click();
-  const manual=p.page.locator("#invite-url");
-  const link=await manual.isVisible()?await manual.inputValue():await p.page.evaluate(()=>navigator.clipboard.readText());
-  assert.match(link,/\?match=[a-f0-9]{20}$/);assert.equal(link,p.page.url());
-  const invite=new URL(link);
-  assert.equal(invite.origin,home.origin);
-  assert.equal(invite.pathname,new URL(name==="Duel"?"room/":"ffa/",home).pathname);
-  return link;
+  await p.page.getByRole("dialog",{name,exact:true}).waitFor();
+}
+async function create(p,name,chosen) {
+  await lobby(p,name);
+  if (chosen) await p.page.getByLabel("Room code",{exact:true}).fill(chosen);
+  await p.page.getByRole("button",{name:"Create room",exact:true}).click();
+  await side(p,"red");
+  const code=await p.page.locator("#room-code").textContent();
+  assert.match(code,/^[A-Z0-9]{4}$/);
+  if (chosen) assert.equal(code,chosen.toUpperCase());
+  await p.page.getByRole("button",{name:"Copy room code "+code,exact:true}).click();
+  assert.equal(await p.page.evaluate(()=>navigator.clipboard.readText()),code);
+  return code;
+}
+async function join(p,name,code,team) {
+  await lobby(p,name);
+  await p.page.getByLabel("Room code",{exact:true}).fill(code.toLowerCase());
+  await p.page.getByLabel("Room code",{exact:true}).press("Enter");
+  await side(p,team);
+  assert.equal(await p.page.locator("#room-code").textContent(),code);
 }
 async function draw(p,x,y,ey=y) {
   // The team is assigned before the first world snapshot enables deployment.
@@ -88,9 +100,14 @@ async function windmillRematch(red,blue) {
 }
 try{
   const red=await player(1024,640),blue=await player(390,700),other=await player(820,620);
-  const link=await create(red,"Duel");
-  await blue.page.goto(link);await side(blue,"blue");
-  const separate=await create(other,"Duel");assert.notEqual(link,separate);
+  const code=await create(red,"Duel");
+  await lobby(other,"Free-for-all");
+  await other.page.getByLabel("Room code",{exact:true}).fill(code);
+  await other.page.getByRole("button",{name:"Join room",exact:true}).click();
+  await other.page.getByText("That code is for Duel.",{exact:true}).waitFor();
+  await join(blue,"Duel",code,"blue");
+  assert.equal(blue.page.url(),red.page.url(),"the code resolved to the host's specific match");
+  const separate=await create(other,"Duel");assert.notEqual(code,separate);
   await Promise.all([draw(red,458,98,243),draw(blue,502,170)]);
   await wait(()=>red.frames.at(-1)?.world.units.length===7 && blue.frames.at(-1)?.world.units.length===1,"each player sees their own opening");
   const opening=[...red.frames.at(-1).world.units,...blue.frames.at(-1).world.units].map(u=>u.id).sort((a,b)=>a-b);
@@ -116,12 +133,12 @@ try{
   await wait(()=>[red,blue].every(p=>p.frames.some(f=>f.phase==="finished")),"both browsers receive the final result",45000);
   const final=p=>p.frames.find(f=>f.phase==="finished");
   assert.equal(final(red).outcome,"red");assert.deepEqual(final(red).world,final(blue).world);
-  console.log("Duel: two viewport sizes copied and opened the same invite; an independent room stayed empty. Blue rejoined after damage. Both saw Red win on tick",final(red).world.tick,"via",[...new Set([...red.transports,...blue.transports])].join(" / ")+".");
+  console.log("Duel: desktop and phone entered the same four-character room code; an independent room stayed empty. Blue rejoined after damage. Both saw Red win on tick",final(red).world.tick,"via",[...new Set([...red.transports,...blue.transports])].join(" / ")+".");
   await windmillRematch(red,blue);
   if(!args.includes("--duel-only")){
     const group=[await player(1000,640),await player(430,690),await player(760,600)];
-    const ffa=await create(group[0],"Free-for-all");
-    for(const [i,team] of ["blue","violet"].entries()){await group[i+1].page.goto(ffa);await side(group[i+1],team);}
+    const ffa=await create(group[0],"Free-for-all",remote ? undefined : "y7k3");
+    for(const [i,team] of ["blue","violet"].entries())await join(group[i+1],"Free-for-all",ffa,team);
     await Promise.all([brush(group[0],"Mythical","Fire Dragon"),brush(group[1],"Towers","Prism Tower"),brush(group[2],"Mythical","Hydra")]);
     await Promise.all([draw(group[0],230,92),draw(group[1],695,109),draw(group[2],190,236)]);
     await wait(()=>group.every(p=>p.frames.at(-1)?.world.units.length===1),"each free-for-all player sees their own recruit");
@@ -150,6 +167,17 @@ try{
     await wait(()=>group[2].joins.length===2 && group[2].frames.at(-1)?.world.tick>=tick(group[0]),"Violet rejoins after the jump");
     assert.equal(group[2].frames.at(-1).world.units.find(u=>u.id===passenger).warpedTick,tick(group[0]));
     console.log("Free-for-all: three browsers saw Red's two-click Wormhole move the same Blue Prism Tower on tick",tick(group[0]),"and Violet rejoined the battle.");
+
+    const fourth=await player(410,680), four=[...group,fourth];
+    const next=await create(four[0],"Free-for-all");
+    for(const [i,team] of ["blue","violet","amber"].entries()) await join(four[i+1],"Free-for-all",next,team);
+    await wait(()=>four.every(p=>p.frames.at(-1)?.seats.amber?.connected),"all four seats filled by code");
+    await lobby(other,"Free-for-all");
+    await other.page.getByLabel("Room code",{exact:true}).fill(next);
+    await other.page.getByRole("button",{name:"Join room",exact:true}).click();
+    await other.page.getByRole("button",{name:"Enter room code",exact:true}).click();
+    await other.page.getByRole("dialog",{name:"Free-for-all",exact:true}).waitFor();
+    console.log("Four players joined one code. A fifth guest could return to code entry when the room was full.");
   }
   assert.deepEqual(errors,[]);
 } finally {

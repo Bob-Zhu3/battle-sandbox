@@ -5,6 +5,7 @@ import { Room, record, type RoomCheckpoint } from "./room.ts";
 import { applyRoomMessage } from "./room-message.ts";
 import { ARRIVAL_MS, isQueueMatch } from "../src/matchmaking-protocol.ts";
 import { playerId, type MatchedSeat } from "./matchmaking.ts";
+import { newMatchId, ROOM_CODE, roomCode } from "../src/match-link.ts";
 
 export interface MatchTransition {
   result?: {round:number; winner:Team|"draw"};
@@ -17,12 +18,50 @@ export interface MatchStore {
   roster?(mode: MatchMode, id: string): Promise<MatchedSeat[]>;
 }
 interface Lease { client: string; token: string; seen: number; seq: number; disconnected?: number }
-interface SavedMatch { room: RoomCheckpoint; clock: number; leases: Partial<Record<Team,Lease>>; assignedAt?: number; cancelled?: boolean }
+interface SavedMatch { room: RoomCheckpoint; clock: number; leases: Partial<Record<Team,Lease>>; invite?: string; assignedAt?: number; cancelled?: boolean }
 const slot = (ms: number) => Math.floor(ms*TICKS_PER_SECOND/1000);
 const SILENT_MS = 15_000, RESERVE_MS = 60_000;
 const active = (r: Room) => r.phase === "running" || r.phase === "countdown";
 const error = (message: string, close?: number): Exchange => ({events:[{type:"error",message}],close});
 const empty = (): Exchange => ({events:[]});
+const leaseEnds = (lease: Lease) => (lease.disconnected ?? lease.seen + SILENT_MS) + RESERVE_MS;
+const occupiedAt = (match: SavedMatch, now: number) => Object.values(match.leases).some(lease => leaseEnds(lease) > now);
+const codeKey = (code: string) => "code/" + code;
+
+// The code indexes the match itself. A new group using a retired code gets a new match ID and seats.
+export async function privateRoom(store: MatchStore, input: unknown, now = Date.now()) {
+  if (!record(input) || (input.mode !== "duel" && input.mode !== "ffa") ||
+      (input.op !== "create" && input.op !== "join")) return {error:"Choose a private game mode."};
+  const typed = typeof input.code === "string" ? input.code.trim() : "";
+  if (!ROOM_CODE.test(typed)) return {error:"Enter four letters or numbers."};
+  const code = typed.toUpperCase();
+  const {mode, op} = input;
+  const request = typeof input.request === "string" ? input.request : "";
+  if (op === "create" && !/^[a-f0-9]{32}$/.test(request)) return {error:"Please try creating the room again."};
+  const key = codeKey(code);
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const row = await store.read(key);
+    const saved: SavedMatch | null = row ? JSON.parse(row.data) : null;
+    if (saved?.invite && occupiedAt(saved, now)) {
+      if (op === "join") {
+        if (saved.room.state.mode !== mode) return {error:"That code is for " + MATCHES[saved.room.state.mode].name + "."};
+        return {match:saved.invite};
+      }
+      const host = saved.leases.red;
+      // A lost create reply can be retried by the original host before they claim the seat.
+      if (host && host.client === request && saved.room.state.mode === mode) return {match:saved.invite, hostSeat:host.token};
+      return {error:"That code is already in use.", taken:true};
+    }
+    if (op === "join") return {error:"No open room has that code. Check it with the host."};
+    const room = new Room(mode), host = room.join()!;
+    room.disconnect(host.team);
+    const match = "r" + code + newMatchId();
+    const state: SavedMatch = {invite:match, room:room.checkpoint(0), clock:slot(now),
+      leases:{red:{client:request, token:host.resumeToken, seen:now, disconnected:now, seq:0}}};
+    if (await store.save(key,row?.version ?? null,JSON.stringify(state),now)) return {match, hostSeat:host.resumeToken};
+  }
+  return {error:"The room is busy. Try again."};
+}
 
 export async function exchange(store: MatchStore, mode: MatchMode, id: string, input: unknown, time = Date.now): Promise<Exchange> {
   if (!record(input) || typeof input.client !== "string" || !/^[a-f0-9-]{36}$/.test(input.client)) return error("Invalid connection.",1008);
@@ -36,7 +75,7 @@ export async function exchange(store: MatchStore, mode: MatchMode, id: string, i
     (hello.remembered !== undefined && (!Array.isArray(hello.remembered) || hello.remembered.length > MATCHES[mode].teams.length ||
       !hello.remembered.every(v => typeof v === "string"))))) return error("Invalid join request.",1008);
 
-  const key = mode + "/" + id;
+  const code = roomCode(id), key = code ? codeKey(code) : mode + "/" + id;
   const queued = isQueueMatch(id);
   let members: MatchedSeat[] | undefined, assigned: MatchedSeat | undefined;
   const unavailable = () => error("This match has closed. Find another match from the playground.",CLOSE.expired);
@@ -49,8 +88,11 @@ export async function exchange(store: MatchStore, mode: MatchMode, id: string, i
   }
   for (let attempt=0; attempt<8; attempt++) {
     const row = await store.read(key), now = time(), wall = slot(now);
-    if (!row && op !== "join") return error("Your seat reservation has ended.",CLOSE.expired);
     const saved: SavedMatch | null = row ? JSON.parse(row.data) : null;
+    if (code && (!saved || saved.invite !== id || saved.room.state.mode !== mode || !occupiedAt(saved,now))) {
+      return op === "disconnect" || op === "leave" ? empty() : error("This room has closed. Enter a room code to play again.",CLOSE.expired);
+    }
+    if (!row && op !== "join") return error("Your seat reservation has ended.",CLOSE.expired);
     if (saved?.cancelled || (assigned?.state === "closed" && saved?.room.state.phase !== "finished")) return unavailable();
     const names = members && Object.fromEntries(members.map(member => [member.team,member.name]));
     const room = saved ? Room.restore(saved.room) : new Room(mode,names);
@@ -81,8 +123,7 @@ export async function exchange(store: MatchStore, mode: MatchMode, id: string, i
     // A reconnect includes all elapsed game time, even if the host put the room to sleep.
     // Bound one request's work. Longer gaps resume from the committed checkpoint on the next request.
     const occupied = room.sides.filter(team => leases[team]);
-    const overdue = (lease: Lease) => (lease.disconnected ?? lease.seen + SILENT_MS) + RESERVE_MS;
-    if (occupied.length && occupied.every(team => overdue(leases[team]!) <= now)) {
+    if (occupied.length && occupied.every(team => leaseEnds(leases[team]!) <= now)) {
       for (const team of occupied) { release(team); revision++; }
       clock = wall; dirty = true;
     }
@@ -90,7 +131,7 @@ export async function exchange(store: MatchStore, mode: MatchMode, id: string, i
     const timeouts = room.sides.flatMap(team => {
       const l = leases[team];
       if (!l) return [];
-      const marks = [{team,at:overdue(l),release:true}];
+      const marks = [{team,at:leaseEnds(l),release:true}];
       if (l.disconnected === undefined) marks.push({team,at:l.seen+SILENT_MS,release:false});
       return marks;
     }).sort((a,b) => a.at-b.at);
@@ -151,7 +192,7 @@ export async function exchange(store: MatchStore, mode: MatchMode, id: string, i
       }
     }
     if (!dirty && !(wasActive && (clock-start >= 45 || !active(room)))) return result;
-    const data: SavedMatch = {room:room.checkpoint(revision),clock,leases,...(queued ? {assignedAt,cancelled} : {})};
+    const data: SavedMatch = {room:room.checkpoint(revision),clock,leases,...(code ? {invite:id} : {}),...(queued ? {assignedAt,cancelled} : {})};
     if (await store.save(key,row?.version ?? null,JSON.stringify(data),now,queued ? change : undefined)) return cancelled ? unavailable() : result;
   }
   return {events:[],retry:true};

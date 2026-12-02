@@ -8,7 +8,7 @@ function attachGame(server: ViteDevServer | PreviewServer) {
   const queue = localMatchmaking(localQueueFile());
   server.middlewares.use(queue.middleware);
   server.httpServer.once("close",() => queue.close());
-  attachRoom(server.httpServer);
+  attachRoom(server.httpServer,{storedMatches:queue.matches});
 }
 
 export default defineConfig({

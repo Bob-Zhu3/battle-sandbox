@@ -4,20 +4,22 @@ import { DatabaseSync } from "node:sqlite";
 import { readFileSync } from "node:fs";
 import { matchDatabase } from "../server/match-database.ts";
 import { sqliteBinding } from "../scripts/sqlite-binding.mjs";
-import { exchange } from "../server/online-match.ts";
+import { exchange, privateRoom } from "../server/online-match.ts";
 import { CLOSE } from "../src/room-protocol.ts";
-import { matchLink, matchMode } from "../src/match-link.ts";
+import { isMatchId, matchMode, roomCode } from "../src/match-link.ts";
 
-test("an invite keeps its game directory and shares only the match ID", () => {
+test("room routes accept old invitations, private code rooms and public queue assignments", () => {
   const home = "https://bob-zhu3.github.io/battle-sandbox/";
   const id = "1234567890abcdef1234";
   for (const [route, mode] of [["room/", "duel"], ["ffa/", "ffa"]]) {
     assert.equal(matchMode(new URL(route, home).pathname), mode);
     assert.equal(matchMode("/" + route.slice(0,-1)), mode);
-    assert.equal(matchLink(home + route + "?ids=1&match=" + id + "#field").href, home + route + "?match=" + id);
   }
   assert.equal(matchMode(new URL(home).pathname), undefined);
-  assert.equal(matchLink(home + "room/?ids=1").href, home + "room/");
+  for (const match of [id,"q"+id,"r8A2Z"+id]) assert.ok(isMatchId(match));
+  assert.equal(roomCode("r8A2Z"+id),"8A2Z");
+  assert.equal(roomCode("q"+id),undefined);
+  assert.equal(isMatchId("8A2Z"),false);
 });
 
 function field(rewrite) {
@@ -55,6 +57,46 @@ const sync=(client,...commands)=>({op:"sync",client,commands});
 const put=(x,y=180)=>({round:1,commandId:1,action:{type:"place-warriors",positions:[{x,y}]}});
 const ready={round:1,seq:1,action:{type:"ready"}};
 const snapshot=r=>r.events.find(e=>e.type==="snapshot");
+
+test("a four-character code has one host, resolves across requests and never creates a room on a guest typo",async()=>{
+  const f=field(), store=matchDatabase(f.db), now=10_000;
+  const code="8AZ2", create=(mode,request)=>({op:"create",mode,code,request}), join=(mode,code)=>({op:"join",mode,code});
+  assert.match((await privateRoom(store,join("duel",code),now)).error,/No open room/);
+  for (const invalid of ["abc","abcde","A+12","aßb"]) assert.match((await privateRoom(store,join("duel",invalid),now)).error,/four/);
+  assert.equal(await store.read("code/"+code),null);
+  const orders=[create("duel","a".repeat(32)),create("ffa","b".repeat(32))];
+  const replies=await Promise.all(orders.map(order=>privateRoom(store,order,now)));
+  assert.equal(replies.filter(r=>r.taken).length,1);
+  const i=replies.findIndex(r=>r.match), host=replies[i], order=orders[i];
+  assert.equal(roomCode(host.match),code);
+  assert.deepEqual(await privateRoom(store,order,now+1),host,"a lost create reply returns the same reserved seat");
+  assert.deepEqual(await privateRoom(store,join(order.mode,code.toLowerCase()),now+2),{match:host.match});
+  assert.match((await privateRoom(store,join(orders[1-i].mode,code),now+2)).error,/That code is for/);
+  const a=crypto.randomUUID(),b=crypto.randomUUID(),req=input=>f.request(order.mode,host.match,input);
+  assert.equal((await req(hello(b))).events[0].team,"blue","a quick guest cannot take the host's seat");
+  assert.equal((await req(hello(a,host.hostSeat))).events[0].team,"red");
+  await req(sync(a,put(150,100)));await req({op:"disconnect",client:a});
+  const back=await req(hello(crypto.randomUUID(),host.hostSeat));
+  assert.equal(back.events[0].team,"red");
+  assert.deepEqual(snapshot(back).world.units.map(u=>u.team),["red"]);
+});
+
+test("retiring and reusing a code gives the next group a fresh match and rejects old tabs",async()=>{
+  const f=field(), store=matchDatabase(f.db), now=10_000;
+  const create=(request,mode="duel")=>({op:"create",mode,code:"L7ME",request:request.repeat(32)});
+  const first=await privateRoom(store,create("a"),now), a=crypto.randomUUID();
+  await f.request("duel",first.match,hello(a,first.hostSeat));
+  await f.request("duel",first.match,{op:"leave",client:a});
+  assert.match((await privateRoom(store,{op:"join",mode:"duel",code:"L7ME"},now)).error,/No open room/);
+  const next=await privateRoom(store,create("b","ffa"),now);
+  assert.notEqual(next.match,first.match);
+  assert.equal((await f.request("duel",first.match,hello(a,first.hostSeat))).close,CLOSE.expired);
+  assert.equal((await f.request("duel",next.match,hello(a))).close,CLOSE.expired);
+  const req={op:"join",mode:"ffa",code:"L7ME"};
+  assert.deepEqual(await privateRoom(store,req,now+59000),{match:next.match});
+  assert.match((await privateRoom(store,req,now+60001)).error,/No open room/);
+  assert.notEqual((await privateRoom(store,create("c","ffa"),now+60001)).match,next.match);
+});
 
 test("online invites isolate concurrent games, seats and receipts and survive a lost join or purchase confirmation",async()=>{
   const f=field(),a=crypto.randomUUID(),b=crypto.randomUUID(),c=crypto.randomUUID(), id="11111111111111111111", other="22222222222222222222";

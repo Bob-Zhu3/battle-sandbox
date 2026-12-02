@@ -33,7 +33,7 @@
 .pennant-name { font: 800 .88rem/1 var(--display); letter-spacing: .09em; }
 .life-line, .blue .life-line { left: 9px; right: 9px; height: 3px; bottom: 5px; }
 .life-line i { background: #fff2c4; }
-.demo-button, .tool, .play, .demo-options a, .demo-options button, #invite-url, .result {
+.demo-button, .tool, .play, .demo-options a, .demo-options button, .result {
   border-radius: 0; background: #f7f4e9; box-shadow: 0 3px var(--ink); transform: none;
 }
 .demo-button, .tool, .demo-options a { font: 800 1.03rem/1 var(--display); }
@@ -100,7 +100,6 @@ button, input, select, .tool i { font-family: var(--pixel-type); }
 .palette-card { flex-basis: 86px; grid-template-rows: 47px auto; }
 .card-price { font-size: 10px; }
 .palette-tabs button { font-size: 14px; padding-inline: 12px; }
-#invite-url { font: 400 13px/1.35 var(--pixel-type); }
 @media (max-width: 525px) {
   .palette-tabs button { font-size: 12px; padding-inline: 6px; }
   .pennant-name, .seat-label { letter-spacing: 0; }

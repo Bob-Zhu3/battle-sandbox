@@ -10,6 +10,6 @@ export function createGameServer({ matchmakingFile = ":memory:" } = {}) {
   const queue = localMatchmaking(matchmakingFile);
   const http = createServer((request, response) => queue.middleware(request,response,() => serve(request,response)));
   http.once("close",() => queue.close());
-  const closeRoom = attachRoom(http);
+  const closeRoom = attachRoom(http,{storedMatches:queue.matches});
   return { http, closeRoom };
 }
