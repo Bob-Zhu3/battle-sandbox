@@ -103,6 +103,7 @@ try{
   await other.page.getByRole("link",{name:"Leave match"}).click();
   await other.page.waitForURL(home.href);
   await Promise.all([ready(red),ready(blue)]);
+  await wait(()=>[red,blue].every(p=>p.frames.some(f=>f.phase==="running")),"both browsers receive the reveal");
   await wait(()=>blue.frames.some(f=>f.world.units.some(u=>u.lastHitTick!=null)),"first hit in the public match",30000);
   for(const [p,own] of [[red,"red"],[blue,"blue"]]) {
     const counting=p.frames.filter(f=>f.phase==="countdown");
